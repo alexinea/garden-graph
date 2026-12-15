@@ -67,8 +67,13 @@ graph.fit();
 | `setFocus(id)` | `void` | `null` clears the hull and un-dims the rest. |
 | `setSearch(q)` | `ReadonlySet<NodeId>` | Returns and stores matches; ranks exact → prefix → contains. Empty string clears. |
 | `setMode(mode)` | `void` | Recomputes the layout and refits. |
+| `setCards(on)` | `void` | Point graph ⇄ cards at runtime. Re-normalizes from the original data (so shapes never stack), re-lays out, keeps focus and selection, refits with the readable floor. |
+| `setShapes(shapes)` | `void` | Same path with your own shape rules; `setCards(true)` is `setShapes({ card: true })`. |
+| `setTheme(theme)` | `void` | Repaint with another theme; `undefined` restores the default. Cheaper than remounting, which would drop the camera. |
 | `focusNext(delta)` | `NodeId \| null` | Walks the match list, or reading order when there is no search. |
 | `destroy()` | `void` | Detaches listeners, drops the canvas, releases resize observers. Call it in `onunload`. |
+
+`setCards` / `setShapes` are the one place where the handle re-normalizes: which nodes are rectangles, and how big, is decided while building the graph data, so the original `LooseGraph` is kept from `setGraph`. Camera is not reset — only the readable floor can change the scale, so whatever the user was looking at stays under their eyes.
 
 #### `setGraph` and `SetGraphOptions`
 
@@ -98,7 +103,7 @@ Same computation the handle uses, exposed for hosts that manage their own painte
 | `layoutForGraph(graph, mode, options?)` | The single dispatch behind mount, `setMode` and `setGraph`. Pass `seed` and `constellationRings` here. |
 | `planSwap(graph, input)` | Pure: normalize → lay out → build scene → keep focus/selection that still exist. Returns `{ graph, layout, scene, focusId, selectedId }`. |
 | `planSwapOn(graph, input)` | Same, but takes an already-normalized graph, so switching layout doesn't re-normalize. |
-| `createSync(initial?, options?)` | Turns a props diff into `setGraph` / `setMode` / `setSearch` in that order. Shared by the React and Vue bindings so the two cannot drift. |
+| `createSync(initial?, options?)` | Turns a props diff into `setGraph` → `setMode` → `setCards` → `setSearch` → `setFocus` → `setTheme`, in that order. Shared by the React and Vue bindings so the two cannot drift. `setCards` goes before `setSearch` because changing shapes rebuilds the scene, and matches must be computed against the new one; `setFocus` is last so it can centre on a node that still exists. Targets from before 0.2 may omit the last three methods — they are optional and simply skipped. |
 
 ### Interaction helpers
 
@@ -152,8 +157,9 @@ import { GardenGraph } from "@alexinea/garden-graph-react";
 
 Returns `RefObject<GraphHandle | null>`. `null` only before mount and after unmount.
 
-- **Mount-only options:** `theme`, `padding`, `seed`, `searchText`, `constellationRings`. Changing them later does not rebuild the engine — a rebuild would drop the camera and the selection.
-- **Live options:** `graph`, `mode`, `search`. These go through `createSync`, so `setGraph` runs before `setSearch`.
+- **Mount-only options:** `padding`, `seed`, `searchText`, `constellationRings`, and the details of `shapes` / `card`. Changing them later does not rebuild the engine — a rebuild would drop the camera and the selection.
+- **Live options:** `graph`, `mode`, `search`, `cards`, `theme`, `focus`. These go through `createSync`, in the order `setGraph` → `setMode` → `setCards` → `setSearch` → `setFocus` → `setTheme`.
+- `cards` is the one-line switch for point graph ⇄ cards; `theme` swaps palettes without remounting; `focus` is the controlled counterpart of clicking a node (`null` clears, `undefined` means "engine decides").
 - **Callbacks** (`onSelect`, `onFocusChange`) are read through a ref, so passing an inline arrow function every render does not remount.
 - Safe under `StrictMode`: `destroy()` is idempotent, and the second mount re-creates rather than reusing a dead handle.
 
@@ -164,6 +170,9 @@ Returns `RefObject<GraphHandle | null>`. `null` only before mount and after unmo
 | `graph` | `LooseGraph` | Required. |
 | `mode` | `GraphMode` | Default `"force"`. |
 | `search` | `string` | Default `""`; empty clears the highlight. |
+| `cards` | `boolean` | Point graph ⇄ cards. `undefined` keeps whatever `shapes` said. |
+| `theme` | `GraphTheme` | Swap at runtime; `undefined` restores the default light theme. |
+| `focus` | `NodeId \| null` | Controlled focus; `null` clears, `undefined` leaves it to the engine. |
 | `className` / `style` | — | The wrapper div defaults to `100% × 100%`. **The parent must have a height**, or the resize observer measures 0. |
 | `onReady` | `(handle) => void` | Fires once with the handle, for toolbar buttons. |
 
@@ -190,9 +199,11 @@ const mode = ref<"force" | "constellation" | "array">("force");
 
 Returns `Readonly<Ref<GraphHandle | null>>`. `source` accepts plain values, refs, or getters — `{ graph: () => props.graph }` is the usual form inside a component. Must be called in `setup`: it waits for `onMounted` to have a real element.
 
+`source` fields: `graph`, `mode`, `search`, `cards`, `theme`, `focus`. The last three are the same runtime switches as in the React binding; `theme` moved from mount-only to live in the same change.
+
 ### `<GardenGraph />`
 
-Props `graph`, `mode`, `search`, `theme`, `seed`, `padding`, `onSelect`, `onFocusChange`, `onReady`; unknown attributes fall through to the wrapper div.
+Props `graph`, `mode`, `search`, `cards`, `theme`, `focus`, `seed`, `padding`, `onSelect`, `onFocusChange`, `onReady`; unknown attributes fall through to the wrapper div. A template ref exposes `{ handle }`, so a parent can call `fit()` or `focusNext()` without going through `onReady`.
 
 ---
 

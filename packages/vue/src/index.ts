@@ -4,8 +4,8 @@
  * 与 React 版的语义完全一致——差异计算都在 `createSync` 里，这里只负责
  * Vue 的挂载时机（`onMounted` 之后才有真实 DOM）与响应式拆包（`unref`）。
  *
- * 挂载期配置（theme、padding、seed）只在创建时生效；运行期变化的
- * graph、mode、search 由 `watch` 送进 `sync`。
+ * 挂载期配置（padding、seed、searchText、constellationRings）只在创建时生效；运行期变化的
+ * graph、mode、search、cards、theme、focus 由 `watch` 送进 `sync`。
  */
 
 import {
@@ -42,9 +42,19 @@ export interface GardenGraphSource {
   mode?: MaybeSource<GraphMode>;
   /** 搜索词。变化时重新计算命中集；空串等于撤销高亮。 */
   search?: MaybeSource<string>;
+  /**
+   * 卡片态开关。给了它就由它说了算（`true` 覆盖 `shapes` 为整图卡片）；
+   * 不给则沿用 `shapes`，即保持挂载时的形状规则。
+   */
+  cards?: MaybeSource<boolean | undefined>;
+  /** 配色。运行期可换，传 `undefined` 回默认主题。 */
+  theme?: MaybeSource<GraphTheme | undefined>;
+  /** 受控聚焦。传 `null` 表示取消聚焦；不传则引擎自己管。 */
+  focus?: MaybeSource<NodeId | null | undefined>;
 }
 
-function read<T>(source: MaybeSource<T>): T {
+function read<T>(source: MaybeSource<T> | undefined): T | undefined {
+  if (source === undefined) return undefined;
   return typeof source === "function" ? (source as () => T)() : unref(source);
 }
 
@@ -64,29 +74,52 @@ export function useGardenGraph(
 
   const modeOf = (): GraphMode => read(source.mode) ?? "force";
   const searchOf = (): string => read(source.search) ?? "";
+  const cardsOf = (): boolean | undefined => read(source.cards);
+  const themeOf = (): GraphTheme | undefined => read(source.theme);
+  const focusOf = (): NodeId | null | undefined => read(source.focus);
 
   onMounted(() => {
     const element = container.value;
     if (!element) return;
 
-    const graph = read(source.graph);
-    const instance = createGraph({ ...options, container: element, graph, mode: modeOf() });
+    const graph = read(source.graph)!;
+    const cards = cardsOf();
+    const instance = createGraph({
+      ...options,
+      // `cards` 是运行期开关，挂载时也要落到形状规则上，否则第一帧是点图、第二帧才跳。
+      ...(cards === undefined ? {} : { shapes: cards ? { card: true } : undefined }),
+      theme: themeOf(),
+      container: element,
+      graph,
+      mode: modeOf(),
+    });
 
     const initialSearch = searchOf();
     if (initialSearch) instance.setSearch(initialSearch);
 
     handle.value = instance;
-    sync = createSync({ graph, mode: modeOf(), search: initialSearch });
+    // 基准值必须和创建时实际用的一致，否则首帧会把同样的值再下发一遍。
+    sync = createSync({
+      graph,
+      mode: modeOf(),
+      search: initialSearch,
+      cards,
+      theme: themeOf(),
+      focus: focusOf(),
+    });
   });
 
   watch(
-    [() => read(source.graph), modeOf, searchOf],
+    [() => read(source.graph), modeOf, searchOf, cardsOf, themeOf, focusOf],
     () => {
       if (!handle.value || !sync) return;
       sync.sync(handle.value, {
-        graph: read(source.graph),
+        graph: read(source.graph)!,
         mode: modeOf(),
         search: searchOf(),
+        cards: cardsOf(),
+        theme: themeOf(),
+        focus: focusOf(),
       });
     },
     { flush: "post" },
@@ -111,7 +144,10 @@ export const GardenGraph = defineComponent({
     graph: { type: Object as PropType<LooseGraph>, required: true },
     mode: { type: String as PropType<GraphMode>, default: "force" },
     search: { type: String, default: "" },
-    theme: { type: Object as PropType<GraphTheme>, default: undefined },
+    /** 卡片态开关；`undefined` 表示沿用 `shapes`。 */
+    cards: { type: Boolean as PropType<boolean | undefined>, default: undefined },
+    theme: { type: Object as PropType<GraphTheme | undefined>, default: undefined },
+    focus: { type: String as PropType<NodeId | null | undefined>, default: undefined },
     seed: { type: Number, default: undefined },
     padding: { type: Number, default: undefined },
     onSelect: {
@@ -128,7 +164,7 @@ export const GardenGraph = defineComponent({
       default: undefined,
     },
   },
-  setup(props, { attrs }) {
+  setup(props, { attrs, expose }) {
     const host = ref<HTMLElement | null>(null);
 
     const handle = useGardenGraph(
@@ -137,15 +173,20 @@ export const GardenGraph = defineComponent({
         graph: () => props.graph,
         mode: () => props.mode,
         search: () => props.search,
+        cards: () => props.cards,
+        theme: () => props.theme,
+        focus: () => props.focus,
       },
       {
         seed: props.seed,
         padding: props.padding,
-        theme: props.theme,
         onSelect: (id) => props.onSelect?.(id),
         onFocusChange: (id) => props.onFocusChange?.(id),
       },
     );
+
+    // 模板 ref 拿到组件时也能直接摸到引擎句柄。
+    expose({ handle });
 
     // useGardenGraph 的 onMounted 先注册，这里拿到的已经是建好的句柄。
     onMounted(() => {

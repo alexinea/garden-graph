@@ -115,7 +115,20 @@ return <div ref={hostRef} style={{ height: 520 }} />;
 Two things bite people:
 
 - **The parent needs a height.** The wrapper defaults to `100% × 100%`; inside a zero-height flex item the resize observer measures nothing.
-- **Mount-only options.** `theme`, `padding`, `seed`, `searchText`, `constellationRings` are read once. Everything that changes at runtime — `graph`, `mode`, `search` — goes through the diff, which is why an inline `onSelect` arrow does not cause a remount.
+- **Mount-only options.** `padding`, `seed`, `searchText`, `constellationRings` and the details of `shapes` / `card` are read once. Everything that changes at runtime — `graph`, `mode`, `search`, `cards`, `theme`, `focus` — goes through the diff, which is why an inline `onSelect` arrow does not cause a remount.
+
+```tsx
+// cards, theming and controlled focus are props, not handle calls
+const [cards, setCards] = useState(false);
+const [dark, setDark] = useState(false);
+
+<GardenGraph
+  graph={graph}
+  cards={cards}
+  theme={dark ? darkTheme : lightTheme}
+  focus={selectedId}
+/>
+```
 
 ## 5. Vue
 
@@ -123,21 +136,33 @@ Two things bite people:
 <script setup lang="ts">
 import { ref } from "vue";
 import { GardenGraph } from "@alexinea/garden-graph-vue";
+import { darkTheme, lightTheme } from "@alexinea/garden-graph";
 
 const graph = ref(loadGraph());
 const mode = ref<"force" | "constellation" | "array">("force");
+const cards = ref(false);
+const dark = ref(false);
 </script>
 
 <template>
   <div style="height: 520px">
-    <GardenGraph :graph="graph" :mode="mode" :seed="7" @select="onSelect" />
+    <GardenGraph
+      :graph="graph"
+      :mode="mode"
+      :cards="cards"
+      :theme="dark ? darkTheme : lightTheme"
+      :seed="7"
+      @select="onSelect"
+    />
   </div>
 </template>
 ```
 
 `useGardenGraph(container, source, options?)` is the composable form. `source` takes plain values, refs or getters — inside a component `{ graph: () => props.graph }` keeps it reactive without extra wiring. It must be called in `setup`; it waits for `onMounted` to have a real element.
 
-Both demos live in `sample/bindings/` and are built with `pnpm demos`; `pnpm serve` then serves them at `/sample/bindings/react.html` and `/sample/bindings/vue.html`. Append `?auto=1` and the page runs a scripted swap-and-remode sequence, writes the result into the status line, and sets `document.title` to `PASS` — that is how the screenshots in this repo were taken.
+Both demos live in `sample/bindings/` and are built with `pnpm demos`; `pnpm serve` then serves them at `/sample/bindings/react.html` and `/sample/bindings/vue.html`. Query params seed the initial state — `?cards=1&dark=1&mode=array` — which is how the screenshots are taken.
+
+`pnpm smoke` drives both demos in headless Chrome over the DevTools protocol: it clicks 卡片 / 换肤 / 换子集 and reads `window.__garden.scene` back, so the assertion is about the engine, not about pixels. It needs `pnpm build && pnpm demos && pnpm serve` running first.
 
 ## 6. Draw it yourself (core only)
 

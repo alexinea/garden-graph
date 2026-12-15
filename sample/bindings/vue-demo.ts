@@ -5,6 +5,7 @@
 
 import { createApp, defineComponent, h, onMounted, ref, shallowRef } from "vue";
 import { GardenGraph } from "@alexinea/garden-graph-vue";
+import { darkTheme, lightTheme } from "@alexinea/garden-graph";
 import type { GraphHandle, GraphMode, LooseGraph } from "@alexinea/garden-graph";
 
 const MODES: GraphMode[] = ["force", "constellation", "array"];
@@ -38,8 +39,15 @@ const App = defineComponent({
   setup() {
     const graph = shallowRef<LooseGraph | null>(null);
     const full = shallowRef<LooseGraph | null>(null);
-    const mode = ref<GraphMode>("force");
+    // 初始状态可以从地址栏来：`?cards=1&dark=1&mode=array`。
+    const params = new URLSearchParams(window.location.search);
+    const startMode = params.get("mode");
+    const mode = ref<GraphMode>(
+      startMode === "constellation" || startMode === "array" ? startMode : "force",
+    );
     const search = ref("");
+    const cards = ref(params.has("cards"));
+    const dark = ref(params.has("dark"));
     const status = ref("loading…");
     const handle = shallowRef<GraphHandle | null>(null);
 
@@ -57,9 +65,9 @@ const App = defineComponent({
 
     const note = (): void => {
       if (!handle.value) return;
-      status.value = `${handle.value.scene.nodes.length} 节点 · ${LABEL[mode.value]}${
-        search.value ? ` · 搜「${search.value}」` : ""
-      }`;
+      status.value = `${handle.value.scene.nodes.length} 节点 · ${LABEL[mode.value]} · ${
+        cards.value ? "卡片" : "点图"
+      }${dark.value ? " · 深色" : ""}${search.value ? ` · 搜「${search.value}」` : ""}`;
     };
 
     // 子组件的 watcher 在自己的更新周期里才把新图推进引擎，
@@ -70,6 +78,8 @@ const App = defineComponent({
 
     const onReady = (instance: GraphHandle): void => {
       handle.value = instance;
+      // 供 headless 烟测读取引擎状态；与 live.html 的 `window.__garden` 一个口径。
+      (window as unknown as { __garden?: GraphHandle }).__garden = instance;
       note();
     };
 
@@ -147,6 +157,36 @@ const App = defineComponent({
               },
               "复原",
             ),
+            h(
+              "button",
+              {
+                id: "cards",
+                "aria-pressed": String(cards.value),
+                style: buttonStyle(cards.value),
+                onClick: () => {
+                  cards.value = !cards.value;
+                  noteSoon();
+                },
+              },
+              "卡片",
+            ),
+            h(
+              "button",
+              {
+                id: "theme",
+                style: {
+                  padding: "4px 10px",
+                  borderRadius: "6px",
+                  border: "1px solid #ccc",
+                  cursor: "pointer",
+                },
+                onClick: () => {
+                  dark.value = !dark.value;
+                  noteSoon();
+                },
+              },
+              dark.value ? "浅色" : "深色",
+            ),
             h("span", { id: "status", style: { marginLeft: "auto", color: "#666" } }, status.value),
           ],
         ),
@@ -166,6 +206,8 @@ const App = defineComponent({
                   graph: graph.value,
                   mode: mode.value,
                   search: search.value,
+                  cards: cards.value,
+                  theme: dark.value ? darkTheme : lightTheme,
                   seed: 7,
                   onReady,
                 }),

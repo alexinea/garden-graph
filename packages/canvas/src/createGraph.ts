@@ -117,6 +117,18 @@ export interface GraphHandle {
   setFocus(id: NodeId | null): void;
   setSearch(query: string): ReadonlySet<NodeId>;
   setMode(mode: GraphMode): void;
+  /**
+   * 换配色。与 `theme` 选项不同，这个在挂载之后也能用——
+   * 宿主换肤（浅色 / 深色按钮）不该重启引擎，重启会把相机和选中都清掉。
+   */
+  setTheme(theme: GraphTheme | undefined): void;
+  /**
+   * 点图 ↔ 卡片。形状是归一化期选项，所以这里会从原始数据重新归一化并重排，
+   * 焦点与选中保留（节点还在就留），随后按可读下限重新适配。
+   */
+  setCards(cards: boolean): void;
+  /** 自己给一套形状规则。`setCards` 只是它的语法糖。 */
+  setShapes(shapes: ShapeOptions | undefined): void;
   /** 按阅读顺序（或当前命中顺序）前后跳一个节点。 */
   focusNext(delta: number): NodeId | null;
   destroy(): void;
@@ -132,13 +144,23 @@ const INERTIA_START = 0.2;
  */
 const FIT_ALLOWANCE = 24;
 
+/** `setCards(true)` 用的形状规则。共用一份常量，反复开关才会命中 `===` 短路。 */
+const CARD_SHAPES: ShapeOptions = { card: true };
+
 export function createGraph(options: CreateGraphOptions): GraphHandle {
   const { container, graph } = options;
-  const theme = options.theme ?? defaultTheme;
+  let theme = options.theme ?? defaultTheme;
   const padding = options.padding ?? 56;
   const seed = options.seed ?? 0;
 
   let mode: GraphMode = options.mode ?? "force";
+
+  /**
+   * 原始图必须留住：改形状（点图 ↔ 卡片）要重新归一化，
+   * 拿已经归一化过的结果再套一次会把 shape / w / h 叠在上面，越改越脏。
+   */
+  let source = graph;
+  let shapes = options.shapes;
 
   // 初始挂载也走 planSwap：三条入口共用同一条收敛路径，坐标不会因为入口不同而变。
   const initial = planSwap(graph, {
@@ -146,7 +168,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     layout: options.layout,
     seed,
     constellationRings: options.constellationRings,
-    shapes: options.shapes,
+    shapes,
     card: options.card,
   });
   let normalized = initial.graph;
@@ -276,6 +298,29 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     const minScale = scaleForCardWidth(narrowest, floor);
     if (!(minScale > base.scale)) return base;
     return { ...base, scale: Math.min(ZOOM_LIMITS.max, minScale) };
+  }
+
+  /**
+   * 换形状规则：从原始图重新归一化再重排。焦点与选中按 id 保留（节点还在就留），
+   * 相机不复位——只按可读下限重算倍率，用户原来盯着的那块还在原处。
+   */
+  function setShapes(next: ShapeOptions | undefined): void {
+    if (next === shapes) return;
+    shapes = next;
+    applyPlanned(
+      planSwap(source, {
+        mode,
+        seed,
+        constellationRings: options.constellationRings,
+        shapes,
+        card: options.card,
+        focusId,
+        selectedId,
+      }),
+      false,
+    );
+    fit({ readable: true });
+    draw();
   }
 
   function pointOf(event: PointerEvent | WheelEvent): { x: number; y: number } {
@@ -619,6 +664,15 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       schedule();
       return matches;
     },
+    setTheme(next?: GraphTheme) {
+      // 没给就回默认主题，而不是保留旧值：宿主把 prop 撤掉得能回到出厂配色。
+      theme = next ?? defaultTheme;
+      schedule();
+    },
+    setCards(cards: boolean) {
+      setShapes(cards ? CARD_SHAPES : undefined);
+    },
+    setShapes,
     setMode(next: GraphMode) {
       if (next === mode) return;
       mode = next;
@@ -627,7 +681,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
           mode,
           seed,
           constellationRings: options.constellationRings,
-          shapes: options.shapes,
+          shapes,
           card: options.card,
           focusId,
           selectedId,
@@ -639,13 +693,14 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     },
     setGraph(next: LooseGraph, setOptions?: SetGraphOptions) {
       const hadNodes = scene.nodes.length > 0;
+      source = next;
       applyPlanned(
         planSwap(next, {
           mode,
           layout: setOptions?.layout,
           seed,
           constellationRings: options.constellationRings,
-          shapes: options.shapes,
+          shapes,
           card: options.card,
           focusId,
           selectedId,

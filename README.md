@@ -39,8 +39,8 @@ Full reference: **[docs/api.md](docs/api.md)** · embedding recipes (bundler, pl
 | --- | --- | --- |
 | `@alexinea/garden-graph-core` | Model, layouts (force / constellation / array), normalization, metrics, signatures, camera, geometry. Zero DOM. | 0.1.0 |
 | `@alexinea/garden-graph` | Canvas 2D renderer + DOM controller (`createGraph()`), including `setGraph()` for live data. | 0.1.0 |
-| `@alexinea/garden-graph-react` | React binding: `useGardenGraph()` + `<GardenGraph />`. | 0.1.0 |
-| `@alexinea/garden-graph-vue` | Vue binding: `useGardenGraph()` + `<GardenGraph />`. | 0.1.0 |
+| `@alexinea/garden-graph-react` | React binding: `useGardenGraph()` + `<GardenGraph />`, with `cards` / `theme` / `focus` as live props. | 0.1.0 |
+| `@alexinea/garden-graph-vue` | Vue binding: `useGardenGraph()` + `<GardenGraph />`, same props, same diff, same semantics. | 0.1.0 |
 
 ## Interaction (M3)
 
@@ -58,6 +58,8 @@ graph.setSearch("vue");      // → Set<NodeId>: matched nodes, ranked exact →
 graph.focusNext(1);          // cycle through matches (or reading order when there is no search)
 graph.setMode("array");      // "force" | "constellation" | "array"
 graph.setFocus(id);          // hull around the 1-hop neighbourhood, everything else dimmed
+graph.setCards(true);        // point graph ⇄ cards, camera kept
+graph.setTheme(darkTheme);   // repaint, no remount
 graph.fit();
 ```
 
@@ -120,7 +122,16 @@ node tools/serve.mjs        # http://localhost:4173/sample/live.html
                             # ?cards=1 card graph · &mode=array|constellation
 ```
 
-**`sample/bindings/` — the two framework bindings.** `react.html` and `vue.html` are bundled from `react-demo.tsx` / `vue-demo.ts` by `pnpm demos`; each drives the same fixture through the binding, with mode buttons, search and a subset/restore swap. Append `?auto=1` and the page runs the sequence itself, asserting the node count after every step and setting `document.title` to `PASS` — that is how the screenshots were taken. The React one renders inside `StrictMode` on purpose, so the double-mount path is exercised every time.
+**`sample/bindings/` — the two framework bindings.** `react.html` and `vue.html` are bundled from `react-demo.tsx` / `vue-demo.ts` by `pnpm demos`; each drives the same fixture through the binding, with mode buttons, search, a subset/restore swap, a card toggle and a light/dark toggle. Query params seed the initial state (`?cards=1&dark=1&mode=array`), which is how the screenshots are taken. The React one renders inside `StrictMode` on purpose, so the double-mount path is exercised every time.
+
+Two kinds of acceptance cover these bindings, and they answer different questions:
+
+```bash
+pnpm test    # jsdom: props → engine commands, with a fake 2D context
+pnpm smoke   # headless Chrome over CDP: click the real buttons, read window.__garden back
+```
+
+`tools/bindings-smoke.mjs` needs `pnpm build && pnpm demos && pnpm serve` running first; it clicks 卡片 / 换肤 / 换子集 in both demos and asserts on `handle.scene` (shape, size, no NaN, node count), so a green run means the engine really changed — not that a screenshot looked plausible.
 
 **`sample/index.html` — the visual baseline.** A 972-line self-contained prototype: no build step, no dependencies, no network. Double-click it or open it in any browser.
 

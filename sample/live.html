@@ -77,8 +77,8 @@
   let handle = null;
 
   /**
-   * 卡片开关要重建实例：shapes 是建立期参数，坐标也跟着装箱一起变。
-   * 重建会丢相机，这是 demo 的取舍——真宿主应该把视口存下来再回灌。
+   * 卡片开关走 setCards：形状变了要重排，但相机与选中都留着，
+   * 用户原本盯着的那块还在原处。装箱的宽高比按画布算，和挂载时同一口径。
    */
   function mount() {
     if (handle) handle.destroy();
@@ -88,9 +88,7 @@
       seed: 7,
       mode: startMode,
       constellationRings,
-      ...(cardsOn
-        ? { shapes: { card: true }, card: { aspect: (stage.clientWidth || 1000) / (stage.clientHeight || 700) } }
-        : {}),
+      card: { aspect: (stage.clientWidth || 1000) / (stage.clientHeight || 700) },
       onSelect: (id) => {
         meta.textContent = id ? `选中 ${id}` : base;
       },
@@ -106,6 +104,8 @@
   }
 
   mount();
+  // 地址栏带 `?cards` 进来的话，挂载后再打开卡片：同一条运行期路径，不是两条。
+  if (cardsOn) handle.setCards(true);
   cardsButton.setAttribute("aria-pressed", String(cardsOn));
   meta.textContent = `${base} · seed 7${cardsOn ? " · 卡片" : ""}`;
 
@@ -113,7 +113,7 @@
     cardsOn = !cardsOn;
     cardsButton.setAttribute("aria-pressed", String(cardsOn));
     meta.textContent = `${base} · ${cardsOn ? "卡片" : "点图"}`;
-    mount();
+    handle.setCards(cardsOn);
   });
 
   let query = "";

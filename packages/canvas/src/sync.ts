@@ -10,24 +10,38 @@
 
 import type { LooseGraph, NodeId } from "@alexinea/garden-graph-core";
 import type { GraphMode } from "./modes.js";
+import type { GraphTheme } from "./theme.js";
 
 /** 绑定层落到引擎上的最小命令集。`GraphHandle` 结构化满足它。 */
 export interface SyncTarget {
   setGraph(graph: LooseGraph, options?: { refit?: boolean }): void;
   setMode(mode: GraphMode): void;
   setSearch(query: string): ReadonlySet<NodeId>;
+  /** 老实现（M5 及以前的自定义 target）可以没有这三项，缺了就跳过对应差异。 */
+  setCards?(cards: boolean): void;
+  setTheme?(theme: GraphTheme | undefined): void;
+  setFocus?(id: NodeId | null): void;
 }
 
 export interface SyncProps {
   graph: LooseGraph;
   mode: GraphMode;
   search?: string;
+  /** 卡片态。改动会重排布局，所以要排在 graph/mode 之后、search 之前。 */
+  cards?: boolean;
+  /** 配色。`undefined` 表示回默认主题。 */
+  theme?: GraphTheme;
+  /** 受控聚焦。宿主想跟着选中项走时传它，不传就不管。 */
+  focus?: NodeId | null;
 }
 
 export interface SyncResult {
   graphChanged: boolean;
   modeChanged: boolean;
   searchChanged: boolean;
+  cardsChanged: boolean;
+  themeChanged: boolean;
+  focusChanged: boolean;
 }
 
 export interface SyncOptions {
@@ -63,6 +77,9 @@ export function createSync(initial?: SyncProps, options: SyncOptions = {}): Sync
         graphChanged: false,
         modeChanged: false,
         searchChanged: false,
+        cardsChanged: false,
+        themeChanged: false,
+        focusChanged: false,
       };
 
       // 还没有基准：说明这是第一帧，引擎已经拿着这组 props 建好了，不必再发命令。
@@ -78,12 +95,34 @@ export function createSync(initial?: SyncProps, options: SyncOptions = {}): Sync
         result.modeChanged = true;
       }
 
+      // 卡片要在搜索之前：换形状会重排并重建场景，命中集得在新场景上算。
+      const cardsBefore = prev.cards === true;
+      const cardsAfter = next.cards === true;
+      if (cardsBefore !== cardsAfter) {
+        target.setCards?.(cardsAfter);
+        result.cardsChanged = true;
+      }
+
       // 先换图再搜索：搜索要跑在新场景上，否则命中的是已经不存在的老节点。
       const before = prev.search ?? "";
       const after = next.search ?? "";
       if (before !== after) {
         target.setSearch(after);
         result.searchChanged = true;
+      }
+
+      // 聚焦放在最后：它要中心到新场景里存在的节点上。
+      const focusBefore = prev.focus ?? null;
+      const focusAfter = next.focus ?? null;
+      if (focusBefore !== focusAfter) {
+        target.setFocus?.(focusAfter);
+        result.focusChanged = true;
+      }
+
+      // 配色不影响几何，放哪都行，摆最后省得和上面抢重绘。
+      if (prev.theme !== next.theme) {
+        target.setTheme?.(next.theme);
+        result.themeChanged = true;
       }
 
       return result;

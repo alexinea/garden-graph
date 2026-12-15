@@ -201,3 +201,27 @@ garden-graph-dotnet/
 - 宿主可传 `readableCardWidth: 0` 关掉下限，或按自己的视觉规范给别的数。
 
 判据：105 张卡自动适配后卡宽 ≥ 168px；严格 fit 后全部卡片外沿落在视口内；两者都不产生重叠。
+
+
+## D14 运行期开关放句柄上，不重建实例
+
+**决定**：`GraphHandle` 增加 `setCards(cards)` / `setShapes(shapes)` / `setTheme(theme)`；`createGraph` 保留原始 `LooseGraph`，改形状时从它重新归一化，改配色只重绘。
+
+问题从两个绑定来：M5 时 `shapes` 与 `theme` 都是建立期参数，demo 想切卡片只能 `destroy()` 再 `createGraph()`。重建的代价不只是性能——相机、选中、焦点凸包全丢，用户正看的那块会跳回全图。宿主换个配色就把视角洗掉，这是不能接受的交互。
+
+候选：
+
+| 方案 | 做法 | 代价 |
+| --- | --- | --- |
+| A | 宿主自己存相机和选中，重建后回灌 | 五个前端各写一遍回灌逻辑；回灌本身就是易错代码 |
+| **B（采用）** | 引擎持原始图 + 三个运行期方法，内部走同一条 `planSwap` 路径 | 引擎多存一份原始图引用；`setShapes` 要比 `setMode` 多做一次归一化 |
+| C | 只给 `setTheme`，形状仍要求重建 | 卡片开关是最高频的开关，最需要留视口的那一项反而没解决 |
+
+落地契约：
+
+- `setCards(true)` 等价 `setShapes({ card: true })`，共用一份常量对象，反复开关能命中 `===` 短路；
+- 改形状后按 `fit({ readable: true })` 重算，只有可读下限能改倍率，相机中心不动；
+- `setTheme(undefined)` 回默认主题，宿主把 prop 撤掉不会停在旧配色上；
+- `createSync` 的差异顺序固定为 `setGraph → setMode → setCards → setSearch → setFocus → setTheme`：先换数据、再换形状、再算命中（命中要跑在新场景上）、再定位、最后换色；新增的三个 target 方法都是可选的，0.1 写下的自定义 target 不会崩。
+
+验收：`tests/sync.test.ts` 逐条钉住顺序与短路；`tests/bindings.dom.test.ts` 在 jsdom 里挂真组件断言形状与底色；`tools/bindings-smoke.mjs` 在 headless Chrome 里点真按钮、读 `window.__garden.scene`（41 节点全变矩形、三模式都保持卡片、换子集 20 张、关掉回点图）。

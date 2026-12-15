@@ -5,8 +5,8 @@
  * 「何时创建、何时销毁、props 变了发什么命令」。这样 StrictMode 的双调用、
  * 路由切换、数据刷新都不会把用户的观察位置打乱。
  *
- * 挂载期配置（theme、padding、seed、searchText、constellationRings）只在创建时生效；
- * 运行期变化的 graph、mode、search 走 `createSync` 的差异计算。
+ * 挂载期配置（padding、seed、searchText、constellationRings、shapes 的细节）只在创建时生效；
+ * 运行期变化的 graph、mode、search、cards、theme、focus 走 `createSync` 的差异计算。
  */
 
 import { createElement, useEffect, useRef } from "react";
@@ -16,6 +16,7 @@ import type {
   CreateGraphOptions,
   GraphHandle,
   GraphMode,
+  GraphTheme,
   LooseGraph,
   NodeId,
   SyncController,
@@ -25,6 +26,15 @@ export interface GardenGraphOptions extends Omit<CreateGraphOptions, "container"
   mode?: GraphMode;
   /** 搜索词。变化时重新计算命中集；空串等于撤销高亮。 */
   search?: string;
+  /**
+   * 卡片态开关。给了它就由 prop 说了算（`true` 覆盖 `shapes` 为整图卡片）；
+   * 不给则沿用 `shapes`，即保持挂载时的形状规则。
+   */
+  cards?: boolean;
+  /** 配色。运行期可换，传 `undefined` 回默认主题。 */
+  theme?: GraphTheme;
+  /** 受控聚焦。传 `null` 表示取消聚焦；不传则引擎自己管。 */
+  focus?: NodeId | null;
 }
 
 /**
@@ -46,7 +56,7 @@ export function useGardenGraph(
     latest.current = options;
   });
 
-  const { mode = "force", search = "", ...rest } = options;
+  const { mode = "force", search = "", cards, theme, focus, ...rest } = options;
 
   // 只在挂载时建一次。重建会丢掉相机与选中，那是用户能看见的损失。
   useEffect(() => {
@@ -55,6 +65,9 @@ export function useGardenGraph(
 
     const handle = createGraph({
       ...rest,
+      // `cards` 是运行期开关，挂载时也要落到形状规则上，否则第一帧是点图、第二帧才跳。
+      ...(cards === undefined ? {} : { shapes: cards ? { card: true } : undefined }),
+      theme,
       container: element,
       graph,
       mode,
@@ -64,7 +77,8 @@ export function useGardenGraph(
 
     if (search) handle.setSearch(search);
     handleRef.current = handle;
-    syncRef.current = createSync({ graph, mode, search });
+    // 基准值必须和创建时实际用的一致，否则首帧会把同样的值再下发一遍。
+    syncRef.current = createSync({ graph, mode, search, cards, theme, focus });
 
     return () => {
       handle.destroy();
@@ -75,13 +89,13 @@ export function useGardenGraph(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 数据、模式、搜索的变化都从这里出去，顺序由 createSync 保证（先换图再搜索）。
+  // 数据、模式、搜索、卡片、配色、聚焦的变化都从这里出去，顺序由 createSync 保证。
   useEffect(() => {
     const handle = handleRef.current;
     const sync = syncRef.current;
     if (!handle || !sync) return;
-    sync.sync(handle, { graph, mode, search });
-  }, [graph, mode, search]);
+    sync.sync(handle, { graph, mode, search, cards, theme, focus });
+  }, [graph, mode, search, cards, theme, focus]);
 
   return handleRef;
 }
