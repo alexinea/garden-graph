@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  CARD_READABLE_WIDTH,
   DEFAULT_CARD_SIZE,
   WORLD_SCALE,
   cardOverlaps,
@@ -8,6 +9,7 @@ import {
   forceLayout,
   layoutMetrics,
   normalizeGraph,
+  scaleForCardWidth,
 } from "@alexinea/garden-graph-core";
 import type { Canvas2D, LooseGraph } from "@alexinea/garden-graph";
 import { buildScene, renderFrame } from "@alexinea/garden-graph";
@@ -300,3 +302,25 @@ describe("卡片渲染", () => {
     }
   });
 });
+describe("可读下限", () => {
+  it("把最窄的卡撑到下限宽度所需的倍率", () => {
+    // 168 / 184 × 300：keyword 卡（最窄）刚好 168px 时的相机缩放
+    expect(scaleForCardWidth(184, CARD_READABLE_WIDTH)).toBeCloseTo((168 / 184) * WORLD_SCALE, 6);
+  });
+
+  it("下限关掉（0 或负数）时不设下限", () => {
+    expect(scaleForCardWidth(184, 0)).toBe(0);
+    expect(scaleForCardWidth(184, -10)).toBe(0);
+  });
+
+  it("下限取自原插件的可读倍率：196 × 0.86 ≈ 168", () => {
+    const person = DEFAULT_CARD_SIZE.person as { w: number; h: number };
+    expect(Math.abs(person.w * 0.86 - CARD_READABLE_WIDTH)).toBeLessThan(1.5);
+  });
+
+  it("下限倍率高于严格 fit 时才有意义（105 张卡的实测量级）", () => {
+    // 105 张卡严格 fit 约 39px 宽 → 倍率 0.20；下限要到 0.86 量级
+    expect(scaleForCardWidth(196, CARD_READABLE_WIDTH)).toBeGreaterThan(WORLD_SCALE * 0.8);
+  });
+});
+

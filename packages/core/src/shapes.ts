@@ -27,6 +27,15 @@ export const FALLBACK_CARD_SIZE: ShapeSize = { w: 196, h: 68 };
 /** 卡片端口：连线端点落在卡片边缘上的小圆环，半径与描边都按屏幕像素。 */
 export const CARD_PORT = { radius: 3.2, stroke: 1.8 } as const;
 
+/**
+ * 自动适配时的最小可读卡宽（屏幕像素）。
+ *
+ * 取自原插件 fitView 的卡片下限：0.86 倍率 × 196px 人卡 ≈ 168px。
+ * 卡片多了以后严格 fit 会把卡压到四五十像素，标签全糊——宁可铺不满让人横向平移，
+ * 也不给一屏"看得见但读不出"的卡片。显式点「适配」时仍按真实范围铺满。
+ */
+export const CARD_READABLE_WIDTH = 168;
+
 /** 尺寸输入：对象写法，或省事的 `[w, h]`。 */
 export type SizeInput = ShapeSize | readonly [number, number];
 

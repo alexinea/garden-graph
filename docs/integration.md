@@ -91,11 +91,12 @@ createGraph({
 });
 ```
 
-Three things to know before wiring it into a host:
+Four things to know before wiring it into a host:
 
 1. **Packing changes the coordinate frame.** Packed layouts leave ±0.86 to make room for the cards, so a cached layout computed without cards cannot be reused. Key your cache on "mode + card on/off".
 2. **Fit already accounts for card extents** — `layoutBounds` gets an `extra` callback internally, so the outermost cards are not clipped. If you call `layoutBounds` yourself for a minimap, pass the same `extra`.
 3. **Do not mirror the card DOM yourself.** The engine draws a readable card (rounded rect, type-coloured border and rail, truncated title). A host that needs sub-titles, icons or badges should overlay its own DOM cards positioned from `worldToScreen(handle.camera, node)`; do not re-implement hit-testing — `hitTest` already tests the rectangle, not the circle.
+4. **Decide what your "Fit" button means.** Automatic fits (mount, `setMode`, `setGraph({ refit: true })`) keep the narrowest card at `readableCardWidth` (default 168px) and let the graph overflow the viewport; a toolbar "Fit" should call `handle.fit()` to fill the viewport instead. If your host has its own zoom floor, pass `readableCardWidth: 0` and manage it yourself.
 
 ## 4. React
 

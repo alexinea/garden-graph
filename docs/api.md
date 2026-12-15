@@ -48,6 +48,7 @@ graph.fit();
 | `constellationRings` | `Record<string, number>` | core `RINGS` | Type → ring radius. **Any vocabulary other than the built-in one must pass this**, or every type collapses onto the 0.7 fallback ring. |
 | `shapes` | `ShapeOptions` | none (circles) | `{ card: true }` draws every node as a card; per-node `shape: "rect"` also works. `size` overrides `DEFAULT_CARD_SIZE` per type. |
 | `card` | `CardPackOptions \| false` | on when cards exist | `gap` (30), `aspect` (1.6 — pass the viewport ratio), `areaFactor`, rounds. `false` disables packing, which **will** overlap cards. |
+| `readableCardWidth` | `number` | `CARD_READABLE_WIDTH` (168) | Floor for **automatic** fits: the narrowest card never drops below this screen width. `0` disables it. See [readable fits](#readable-fits). |
 
 #### `GraphHandle`
 
@@ -60,7 +61,7 @@ graph.fit();
 | `matches` | `ReadonlySet<NodeId>` | Current search result, ranked. |
 | `focusId` | `NodeId \| null` | Node whose 1-hop hull is drawn. |
 | `render()` | `void` | Force a repaint. Needed after you mutate the theme object in place. |
-| `fit()` | `void` | Reframe all nodes using `padding`. |
+| `fit(options?)` | `void` | Reframe all nodes using `padding`. `{ readable: true }` honours `readableCardWidth` (used by automatic fits); the default is a strict fit that fills the viewport. |
 | `setGraph(graph, options?)` | `void` | Swap the data under a live view. Camera, focus and selection survive; ids that no longer exist are cleared. See [setGraph](#setgraph-and-setgraphoptions). |
 | `setHover(id)` | `void` | `null` clears. Cheap; safe on every `pointermove`. |
 | `setFocus(id)` | `void` | `null` clears the hull and un-dims the rest. |
@@ -238,6 +239,7 @@ Three layouts answer three questions. All three share the same ±0.86 normalized
 | `ARRAY_DEFAULTS` | — | Shelf gap, row gap, quantization step. |
 | `DEFAULT_CARD_SIZE` / `FALLBACK_CARD_SIZE` | `Record<string, {w,h}>` | Card sizes per type, ported from 《世界拼图》. Override per type with `shapes.size`. |
 | `CARD_PORT` | `{ radius: 3.2, stroke: 1.8 }` | Edge-endpoint ring on card borders, in screen px. |
+| `CARD_READABLE_WIDTH` | `168` | Minimum legible card width in screen px: 0.86 × 196, ported from the plugin's `fitView` floor. |
 | `cardSize` / `isCardShape` / `toShapeSize` | — | Type → size, "should this node be a card", size input normalization. |
 | `cardHalfWorld` / `cardHalfDiagonal` | — | Pixel→world halves, shared by render, hit-test and packing. |
 | `rectPort` | `(center, target, hw, hh) => Point` | Where a line from a card center exits its border. |
@@ -259,6 +261,25 @@ createGraph({
 
 `cardPack` exists because card size (fixed screen px, for legibility) and layout coordinates (fixed ±0.86, for fitting) are an order of magnitude apart — 196×68 cards need 15.6 world units² of footprint while ±0.86 offers 2.96. Repulsion alone cannot open that gap; see `docs/decisions.md` D11 for the arithmetic. Packed coordinates therefore deliberately **leave the ±0.86 frame**, and `fit()` computes bounds from card extents rather than centers.
 
+#### Readable fits
+
+Strict fitting a 105-card graph into an 820×596 pane yields 39px-wide cards: the layout is visible, no label is readable. Automatic fits therefore honour a floor:
+
+```ts
+createGraph({
+  container,
+  graph,
+  shapes: { card: true },
+  card: { aspect: container.clientWidth / container.clientHeight },
+  readableCardWidth: 168,   // default CARD_READABLE_WIDTH; 0 disables the floor
+});
+
+graph.fit();                // strict: whole graph inside the viewport ("Fit" button)
+graph.fit({ readable: true }); // floor: narrowest card >= readableCardWidth (automatic fits)
+```
+
+Mount, `setMode` and `setGraph({ refit: true })` already use the readable variant, so first paint never shows unreadable cards; a host's explicit "Fit" control keeps the strict behaviour. On the 105-node fixture this puts 20 of 105 cards on the first screen at 179px each, and panning reveals the rest — exactly what the Obsidian plugin does.
+
 ### Camera
 
 | Export | Signature | Notes |
@@ -268,6 +289,7 @@ createGraph({
 | `panBy` | `(camera, dx, dy) => Camera` | Screen-space delta. |
 | `zoomAt` | `(camera, x, y, factor, limits?) => Camera` | Keeps the point under `(x, y)` fixed. |
 | `fitCamera` | `(bounds, viewport, padding?) => Camera` | Centers and scales to fit. |
+| `scaleForCardWidth` | `(cardWidth, minScreenWidth) => number` | Camera scale that renders a card of `cardWidth` design px at `minScreenWidth` screen px. `0` when the floor is off. |
 | `layoutBounds` | `(layout, extra?) => Bounds \| undefined` | `undefined` for an empty layout. Pass `extra` (half-width/height per id) so cards are not clipped by fit. |
 | `stepInertia` | `(velocity, friction?) => Point` | One frame of decay; `friction` defaults to `0.92`. |
 | `ZOOM_LIMITS` | `{ min, max }` | Hard clamps applied by `zoomAt`. |

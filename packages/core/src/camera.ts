@@ -108,6 +108,21 @@ export function fitCamera(bounds: Bounds, viewport: Viewport, padding = 48): Cam
   };
 }
 
+/**
+ * 把最窄的卡片撑到 `minScreenWidth` 像素所需的相机缩放。
+ *
+ * 卡片尺寸是「scale = WORLD_SCALE 时的设计像素」，所以屏幕宽度 = 设计宽度 × scale / WORLD_SCALE。
+ * 105 张卡片同时入镜时严格 fit 会把卡压到 40px 左右，文字全糊——原插件因此在
+ * 自动适配时设了一个可读下限（0.86 × 196px ≈ 168px），宁可让人横向平移。
+ *
+ * @param cardWidth 最窄卡片的设计宽度（px）
+ * @param minScreenWidth 希望的最小屏幕宽度（px），≤0 表示不设下限
+ */
+export function scaleForCardWidth(cardWidth: number, minScreenWidth: number): number {
+  if (!(minScreenWidth > 0) || !(cardWidth > 0)) return 0;
+  return (minScreenWidth / cardWidth) * WORLD_SCALE;
+}
+
 /** 惯性衰减：每帧乘 friction，速度低于阈值直接归零，避免无限抖动。 */
 export const INERTIA = { friction: 0.92, minSpeed: 0.05 } as const;
 

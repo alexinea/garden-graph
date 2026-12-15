@@ -6,7 +6,7 @@
  */
 
 export { createGraph } from "./createGraph.js";
-export type { CreateGraphOptions, GraphHandle, GraphMode, SetGraphOptions } from "./createGraph.js";
+export type { CreateGraphOptions, FitOptions, GraphHandle, GraphMode, SetGraphOptions } from "./createGraph.js";
 
 export { layoutForGraph } from "./modes.js";
 export type { LayoutOptions } from "./modes.js";
@@ -33,6 +33,7 @@ export type { GraphTheme } from "./theme.js";
 // 所以图数据、布局与形状的类型也必须从这里出得去。
 export {
   CARD_PORT,
+  CARD_READABLE_WIDTH,
   DEFAULT_CARD_SIZE,
   FALLBACK_CARD_SIZE,
   cardHalfDiagonal,

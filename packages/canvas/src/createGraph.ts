@@ -7,11 +7,14 @@
  */
 
 import {
+  CARD_READABLE_WIDTH,
   WORLD_SCALE,
+  ZOOM_LIMITS,
   fitCamera,
   layoutBounds,
   nearestIndex,
   panBy,
+  scaleForCardWidth,
   stepInertia,
   worldToScreen,
   zoomAt,
@@ -65,6 +68,21 @@ export interface CreateGraphOptions {
    * 这里只调间隙、宽高比和轮数，传 `false` 关掉。
    */
   card?: CardPackOptions | false;
+  /**
+   * 自动适配时的最小可读卡宽（屏幕 px），默认 `CARD_READABLE_WIDTH`（168）。
+   * 卡片多到一屏塞不下时，自动 fit 会把倍率兜在这个下限上——宁可铺不满让人平移，
+   * 也不给一屏读不出字的卡片。传 0 关闭下限，回到严格 fit。
+   * 显式调用 `fit({ readable: false })`（如宿主的「适配」按钮）时仍按真实范围铺满。
+   */
+  readableCardWidth?: number;
+}
+
+export interface FitOptions {
+  /**
+   * 是否遵守最小可读卡宽。自动适配（挂载、切模式、换图复位）传 `true`；
+   * 默认 `false` = 严格 fit，把整张图铺满视口。
+   */
+  readable?: boolean;
 }
 
 export interface SetGraphOptions {
@@ -85,7 +103,11 @@ export interface GraphHandle {
   readonly matches: ReadonlySet<NodeId>;
   readonly focusId: NodeId | null;
   render(): void;
-  fit(): void;
+  /**
+   * 适配视口。默认严格 fit（整张图铺满）；
+   * `readable: true` 时给卡片留最小可读宽度，宁可铺不满。
+   */
+  fit(options?: FitOptions): void;
   /**
    * 换一张图。焦点、选中、视口默认都保留，只清掉已经不存在的节点——
    * 这是增量更新（增删几个节点）与整图替换共用的入口。
@@ -159,7 +181,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     if (bounds) {
       const rect = container.getBoundingClientRect();
       viewport = { width: Math.max(1, rect.width), height: Math.max(1, rect.height) };
-      camera = fitCamera(bounds, viewport, padding + FIT_ALLOWANCE);
+      camera = withReadableFloor(fitCamera(bounds, viewport, padding + FIT_ALLOWANCE));
     }
   }
 
@@ -231,11 +253,29 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     });
   }
 
-  function fit(): void {
+  function fit(fitOptions?: FitOptions): void {
     const current = boundsOf(layout, scene);
     if (!current) return;
-    camera = fitCamera(current, viewport, padding + FIT_ALLOWANCE);
+    const next = fitCamera(current, viewport, padding + FIT_ALLOWANCE);
+    camera = fitOptions?.readable === true ? withReadableFloor(next) : next;
     schedule();
+  }
+
+  /**
+   * 自动适配用的可读下限：把最窄的卡片撑到 `readableCardWidth` 像素。
+   * 图里全是圆点、或宿主把下限关了时原样返回。
+   */
+  function withReadableFloor(base: Camera): Camera {
+    const floor = options.readableCardWidth ?? CARD_READABLE_WIDTH;
+    let narrowest = Infinity;
+    for (const node of scene.nodes) {
+      if (node.shape !== "rect" || !node.w) continue;
+      if (node.w < narrowest) narrowest = node.w;
+    }
+    if (!Number.isFinite(narrowest)) return base;
+    const minScale = scaleForCardWidth(narrowest, floor);
+    if (!(minScale > base.scale)) return base;
+    return { ...base, scale: Math.min(ZOOM_LIMITS.max, minScale) };
   }
 
   function pointOf(event: PointerEvent | WheelEvent): { x: number; y: number } {
@@ -594,7 +634,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
         }),
         false,
       );
-      fit();
+      fit({ readable: true });
       draw();
     },
     setGraph(next: LooseGraph, setOptions?: SetGraphOptions) {
@@ -614,7 +654,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       );
 
       // 从空图换到有图才自动复位；其余情况保持用户的观察位置。
-      if (setOptions?.refit === true || !hadNodes) fit();
+      if (setOptions?.refit === true || !hadNodes) fit({ readable: true });
       schedule();
     },
     focusNext,

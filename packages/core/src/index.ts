@@ -17,6 +17,7 @@ export {
   fitCamera,
   layoutBounds,
   panBy,
+  scaleForCardWidth,
   screenToWorld,
   stepInertia,
   worldToScreen,
@@ -29,6 +30,7 @@ export type { NormalizeOptions, NormalizedEdge, NormalizedGraph, NormalizedNode 
 
 export {
   CARD_PORT,
+  CARD_READABLE_WIDTH,
   DEFAULT_CARD_SIZE,
   FALLBACK_CARD_SIZE,
   cardHalfDiagonal,
