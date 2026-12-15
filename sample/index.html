@@ -1,0 +1,972 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>garden-graph · 视觉原型</title>
+<style>
+  :root {
+    --bg: #fbfaf7;
+    --panel: rgba(255, 255, 255, .78);
+    --line: rgba(35, 33, 30, .1);
+    --text: #23211e;
+    --muted: #8b857c;
+    --accent: #c96342;
+    --shadow: 0 1px 2px rgba(20, 18, 15, .06), 0 8px 24px rgba(20, 18, 15, .08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151517;
+      --panel: rgba(32, 32, 36, .76);
+      --line: rgba(240, 235, 225, .12);
+      --text: #e8e5df;
+      --muted: #8d8880;
+      --accent: #e08462;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 12px 32px rgba(0, 0, 0, .35);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  #stage { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  #stage.dragging { cursor: grabbing; }
+  #stage.pointing { cursor: pointer; }
+
+  .bar {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px; border-radius: 12px;
+    background: var(--panel); border: 1px solid var(--line);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(12px) saturate(1.4);
+    -webkit-backdrop-filter: blur(12px) saturate(1.4);
+    z-index: 5;
+  }
+  .field { display: flex; align-items: center; gap: 6px; padding: 0 8px; }
+  .field svg { width: 14px; height: 14px; color: var(--muted); flex: none; }
+  .field input {
+    width: 168px; border: 0; outline: 0; background: transparent;
+    color: var(--text); font: inherit; padding: 6px 0;
+  }
+  .field input::placeholder { color: var(--muted); }
+  .sep { width: 1px; height: 20px; background: var(--line); }
+  button {
+    border: 0; background: transparent; color: var(--text);
+    font: inherit; padding: 6px 10px; border-radius: 8px; cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover { background: rgba(127, 127, 127, .12); }
+  button.on { background: var(--accent); color: #fff; }
+  button.on:hover { background: var(--accent); filter: brightness(1.05); }
+
+  .legend {
+    position: fixed; left: 16px; bottom: 16px;
+    display: flex; gap: 14px; align-items: center;
+    padding: 8px 12px; border-radius: 10px;
+    background: var(--panel); border: 1px solid var(--line);
+    box-shadow: var(--shadow); backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: var(--muted); z-index: 5;
+  }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  .hint {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+    color: var(--muted); font-size: 12px; z-index: 4; pointer-events: none;
+    white-space: nowrap;
+  }
+  .stats {
+    position: fixed; right: 16px; bottom: 16px;
+    color: var(--muted); font-size: 12px; z-index: 4;
+    font-variant-numeric: tabular-nums;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div class="bar">
+  <label class="field">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="搜索节点（/ 聚焦）" autocomplete="off" spellcheck="false">
+  </label>
+  <span class="sep"></span>
+  <button id="mode-force" class="on">力导向</button>
+  <button id="mode-array">列阵</button>
+  <span class="sep"></span>
+  <button id="shuffle">重排</button>
+  <button id="fit">适配</button>
+  <button id="zoom-out">−</button>
+  <button id="zoom-in">+</button>
+</div>
+
+<div class="legend" id="legend"></div>
+<div class="hint">拖拽平移 · 滚轮缩放 · 悬停看一跳邻域 · 点击聚焦 · Esc 清除</div>
+<div class="stats" id="stats"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  /* ============================== 数据 ==============================
+   * 虚构的知识花园，四类节点、七十一条边；结构与 world-puzzle/graph.json 同构。
+   * 把自己 vault 的 graph.json 拖到这个页面上也能直接渲染（见文件末尾）。
+   */
+  const RAW = {
+    nodes: [
+      ["force", "力导向布局", "core"], ["spring", "弹簧模型", "core"], ["repel", "斥力", "core"],
+      ["collide", "碰撞检测", "core"], ["quad", "四叉树", "core"], ["seed", "确定性种子", "core"],
+      ["alpha", "温度衰减", "core"], ["converge", "收敛", "core"],
+      ["canvas", "Canvas 2D", "render"], ["dpr", "设备像素比", "render"], ["lod", "层次细节", "render"],
+      ["label", "常显标签", "render"], ["halo", "描边光晕", "render"], ["hull", "凸包边界", "render"],
+      ["crop", "圆形裁剪", "render"], ["gray", "灰度绘制", "render"], ["grid", "点阵背景", "render"],
+      ["hover", "悬停", "inter"], ["neigh", "邻域高亮", "inter"], ["focus", "聚焦", "inter"],
+      ["inertia", "惯性", "inter"], ["zoom", "缩放", "inter"], ["pan", "平移", "inter"],
+      ["drag", "拖拽钉住", "inter"], ["search", "搜索", "inter"], ["key", "快捷键", "inter"],
+      ["obsidian", "Obsidian", "eco"], ["plugin", "插件", "eco"], ["dataset", "数据集", "eco"],
+      ["cache", "缓存", "eco"], ["oss", "开源", "eco"], ["react", "React", "eco"], ["vue", "Vue", "eco"],
+      ["npm", "npm", "eco"], ["ts", "TypeScript", "eco"], ["vitest", "Vitest", "eco"], ["pnpm", "pnpm", "eco"],
+      ["puzzle", "世界拼图", "eco"], ["garden", "garden-graph", "eco"], ["basic", "基础数据", "eco"],
+      ["space", "世界航天", "eco"]
+    ],
+    edges: [
+      ["puzzle", "garden", "skeleton"], ["puzzle", "basic", "skeleton"], ["puzzle", "space", "skeleton"],
+      ["basic", "garden", "skeleton"], ["garden", "oss", "skeleton"], ["garden", "npm", "skeleton"],
+      ["garden", "react", "skeleton"], ["garden", "vue", "skeleton"], ["garden", "ts", "skeleton"],
+      ["garden", "vitest", "skeleton"], ["garden", "pnpm", "skeleton"],
+      ["puzzle", "force", "skeleton"], ["puzzle", "hover", "skeleton"], ["puzzle", "label", "skeleton"],
+      ["puzzle", "hull", "skeleton"], ["puzzle", "inertia", "skeleton"], ["puzzle", "search", "skeleton"],
+      ["puzzle", "focus", "skeleton"], ["puzzle", "neigh", "skeleton"], ["puzzle", "obsidian", "skeleton"],
+      ["space", "obsidian", "skeleton"], ["plugin", "obsidian", "skeleton"], ["dataset", "basic", "skeleton"],
+      ["cache", "basic", "skeleton"], ["dataset", "cache", "skeleton"],
+      ["force", "spring", "skeleton"], ["force", "repel", "skeleton"], ["force", "collide", "skeleton"],
+      ["force", "alpha", "skeleton"], ["force", "converge", "skeleton"], ["force", "seed", "skeleton"],
+      ["force", "quad", "skeleton"], ["spring", "collide", "skeleton"], ["repel", "quad", "skeleton"],
+      ["alpha", "converge", "skeleton"], ["seed", "converge", "skeleton"], ["quad", "collide", "skeleton"],
+      ["canvas", "dpr", "attachment"], ["canvas", "label", "attachment"], ["canvas", "halo", "attachment"],
+      ["label", "halo", "attachment"], ["label", "lod", "attachment"], ["lod", "canvas", "attachment"],
+      ["hull", "canvas", "attachment"], ["hull", "crop", "attachment"], ["crop", "gray", "attachment"],
+      ["grid", "canvas", "attachment"], ["grid", "lod", "attachment"],
+      ["hover", "neigh", "attachment"], ["neigh", "focus", "attachment"], ["focus", "zoom", "attachment"],
+      ["zoom", "inertia", "attachment"], ["pan", "inertia", "attachment"], ["pan", "drag", "attachment"],
+      ["search", "key", "attachment"], ["key", "focus", "attachment"],
+      ["force", "canvas", "attachment"], ["spring", "lod", "attachment"], ["hover", "hull", "attachment"],
+      ["neigh", "hull", "attachment"], ["focus", "hull", "attachment"], ["search", "label", "attachment"],
+      ["obsidian", "plugin", "attachment"], ["plugin", "puzzle", "attachment"], ["oss", "garden", "attachment"],
+      ["react", "vue", "attachment"], ["vitest", "ts", "attachment"], ["pnpm", "ts", "attachment"],
+      ["dpr", "zoom", "attachment"], ["gray", "label", "attachment"], ["drag", "collide", "attachment"]
+    ]
+  };
+
+  const TYPE_META = {
+    core: { name: "布局算法" },
+    render: { name: "渲染" },
+    inter: { name: "交互" },
+    eco: { name: "生态" }
+  };
+
+  const PALETTE = {
+    light: {
+      bg: "#fbfaf7", grid: "rgba(35,33,30,.055)", text: "#23211e", muted: "#8b857c",
+      edge: "rgba(60,55,48,.26)", skeleton: "rgba(60,55,48,.44)", accent: "#c96342",
+      types: { core: "#3f6fd8", render: "#2f8f66", inter: "#b8702a", eco: "#7c5bd6" }
+    },
+    dark: {
+      bg: "#151517", grid: "rgba(240,235,225,.05)", text: "#e8e5df", muted: "#8d8880",
+      edge: "rgba(230,225,215,.2)", skeleton: "rgba(230,225,215,.34)", accent: "#e08462",
+      types: { core: "#6f9dff", render: "#4fc394", inter: "#e5a058", eco: "#a98bf0" }
+    }
+  };
+
+  /* ============================== 基础工具 ============================== */
+
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+  const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /* ============================== 图模型 ============================== */
+
+  const model = { nodes: [], edges: [], byId: new Map(), neighbors: new Map() };
+
+  // 同时接受 [id, label, type] 三元组和 { id, label, type } 对象，以及 vault 的 graph.json
+  function normalizeNode(n) {
+    if (Array.isArray(n)) {
+      return { id: String(n[0]), label: String(n[1] === undefined ? n[0] : n[1]), type: n[2] || "eco" };
+    }
+    const id = n.id !== undefined ? n.id : n.key;
+    return { id: String(id), label: String(n.label || n.name || id), type: n.type || "eco" };
+  }
+
+  function normalizeEdge(e) {
+    if (Array.isArray(e)) {
+      return { source: String(e[0]), target: String(e[1]), kind: e[2] === "skeleton" ? "skeleton" : "attachment" };
+    }
+    const src = e.source && typeof e.source === "object" ? e.source.id : e.source;
+    const dst = e.target && typeof e.target === "object" ? e.target.id : e.target;
+    const kind = e.kind === "skeleton" || e.kind === "force" || e.kind === "tree" ? "skeleton" : "attachment";
+    return { source: String(src), target: String(dst), kind };
+  }
+
+  function ingest(raw) {
+    const nodes = (raw.nodes || []).map((n) => {
+      const base = normalizeNode(n);
+      return { ...base, x: 0, y: 0, vx: 0, vy: 0, degree: 0 };
+    });
+    const edges = (raw.edges || raw.links || []).map(normalizeEdge);
+
+    model.nodes = nodes;
+    model.byId = new Map(nodes.map((n) => [n.id, n]));
+    model.edges = edges.filter((e) => model.byId.has(e.source) && model.byId.has(e.target));
+
+    for (const n of nodes) n.degree = 0;
+    model.neighbors = new Map(nodes.map((n) => [n.id, new Set()]));
+    for (const e of model.edges) {
+      const a = model.byId.get(e.source);
+      const b = model.byId.get(e.target);
+      a.degree += 1; b.degree += 1;
+      model.neighbors.get(e.source).add(e.target);
+      model.neighbors.get(e.target).add(e.source);
+    }
+  }
+
+  const radiusOf = (n) => 4.6 + Math.sqrt(n.degree) * 2.6;
+
+  /* ============================== 布局 ==============================
+   * 与《世界拼图》Core.forceLayout() 同一套思路：斥力 + 骨架弹簧 + 向心 + 碰撞松弛，
+   * 带 seed 的确定性批处理，收敛后归一化。demo 里跑 600 tick，41 节点约 20 ms。
+   */
+  const FORCE = { repel: 22, link: 46, linkK: 0.08, center: 0.012, damping: 0.82, ticks: 600, pad: 10 };
+
+  function forceLayout(seed) {
+    const n = model.nodes.length;
+    const pos = model.nodes.map((d) => ({ ...d }));
+    const R = pos.map(radiusOf);
+    const rnd = mulberry32(seed);
+    const index = new Map(pos.map((d, i) => [d.id, i]));
+
+    pos.forEach((d, i) => {
+      const a = i * 2.399963;
+      const r = 6 * Math.sqrt(i + 1) + rnd() * 2;
+      d.x = Math.cos(a) * r; d.y = Math.sin(a) * r; d.vx = 0; d.vy = 0;
+    });
+
+    for (let t = 0; t < FORCE.ticks; t += 1) {
+      for (let i = 0; i < n; i += 1) {
+        for (let j = i + 1; j < n; j += 1) {
+          let dx = pos[j].x - pos[i].x;
+          let dy = pos[j].y - pos[i].y;
+          let d2 = dx * dx + dy * dy;
+          if (d2 < 1e-4) { dx = rnd() - 0.5; dy = rnd() - 0.5; d2 = 0.01; }
+          const d = Math.sqrt(d2);
+          const f = (FORCE.repel * (R[i] + R[j]) * 26) / d2;
+          const fx = (dx / d) * f, fy = (dy / d) * f;
+          pos[i].vx -= fx; pos[i].vy -= fy;
+          pos[j].vx += fx; pos[j].vy += fy;
+        }
+      }
+      for (const e of model.edges) {
+        const a = pos[index.get(e.source)], b = pos[index.get(e.target)];
+        if (!a || !b) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.hypot(dx, dy) || 1e-3;
+        const k = e.kind === "skeleton" ? FORCE.linkK : FORCE.linkK * 0.6;
+        const f = k * (d - FORCE.link);
+        const fx = (dx / d) * f, fy = (dy / d) * f;
+        a.vx += fx; a.vy += fy; b.vx -= fx; b.vy -= fy;
+      }
+      for (let i = 0; i < n; i += 1) {
+        const p = pos[i];
+        p.vx -= p.x * FORCE.center;
+        p.vy -= p.y * FORCE.center;
+        p.vx *= FORCE.damping; p.vy *= FORCE.damping;
+        p.x += p.vx; p.y += p.vy;
+      }
+      for (let pass = 0; pass < 2; pass += 1) {
+        for (let i = 0; i < n; i += 1) {
+          for (let j = i + 1; j < n; j += 1) {
+            const a = pos[i], b = pos[j];
+            let dx = b.x - a.x, dy = b.y - a.y;
+            const d = Math.hypot(dx, dy) || 1e-3;
+            const min = R[i] + R[j] + FORCE.pad;
+            if (d < min) {
+              const push = (min - d) / 2;
+              dx /= d; dy /= d;
+              a.x -= dx * push; a.y -= dy * push;
+              b.x += dx * push; b.y += dy * push;
+            }
+          }
+        }
+      }
+    }
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of pos) {
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+    }
+    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    for (const p of pos) { p.x -= cx; p.y -= cy; }
+    return { pos, box: { x0: minX - cx, x1: maxX - cx, y0: minY - cy, y1: maxY - cy } };
+  }
+
+  function arrayLayout() {
+    const rank = { core: 0, render: 1, inter: 2, eco: 3 };
+    const sorted = model.nodes.slice().sort((a, b) => {
+      const ra = rank[a.type] ?? 9, rb = rank[b.type] ?? 9;
+      return ra - rb || a.label.localeCompare(b.label, "zh-Hans-CN");
+    });
+    const cols = Math.ceil(Math.sqrt(sorted.length * 1.4));
+    const gapX = 92, gapY = 62;
+    const rows = Math.ceil(sorted.length / cols);
+    const pos = sorted.map((d, i) => {
+      const c = i % cols, r = Math.floor(i / cols);
+      return { ...d, x: (c - (cols - 1) / 2) * gapX, y: (r - (rows - 1) / 2) * gapY };
+    });
+    const halfW = (cols * gapX) / 2 + 40, halfH = (rows * gapY) / 2 + 30;
+    return { pos, box: { x0: -halfW, x1: halfW, y0: -halfH, y1: halfH } };
+  }
+
+  /* ============================== 相机与视图 ============================== */
+
+  const canvas = document.getElementById("stage");
+  const ctx = canvas.getContext("2d");
+  let W = 1, H = 1, dpr = 1;
+
+  const view = { x: 0, y: 0, k: 1 };
+  const target = { x: 0, y: 0, k: 1 };
+  let world = { x0: -1, x1: 1, y0: -1, y1: 1 };
+
+  const state = {
+    hoverId: null, focusId: null, hoverMix: 0, focusMix: 0,
+    matches: [], matchIndex: 0,
+    mode: "force", seed: 7, intro: 1,
+    drag: null, inertia: { x: 0, y: 0 }, anim: null
+  };
+
+  function resize() {
+    const rect = canvas.getBoundingClientRect();
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(1, Math.round(rect.width));
+    H = Math.max(1, Math.round(rect.height));
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    wake();
+  }
+
+  function fitView(instant) {
+    const pad = 72;
+    const bw = Math.max(1, world.x1 - world.x0);
+    const bh = Math.max(1, world.y1 - world.y0);
+    const k = clamp(Math.min((W - pad * 2) / bw, (H - pad * 2) / bh), 0.15, 5);
+    target.k = k;
+    target.x = (world.x0 + world.x1) / 2;
+    target.y = (world.y0 + world.y1) / 2;
+    if (instant) { view.x = target.x; view.y = target.y; view.k = target.k; }
+    wake();
+  }
+
+  const sx = (x) => (x - view.x) * view.k + W / 2;
+  const sy = (y) => (y - view.y) * view.k + H / 2;
+
+  function zoomAt(factor, px, py) {
+    const k0 = target.k;
+    const k1 = clamp(k0 * factor, 0.15, 6);
+    if (k1 === k0) return;
+    const wx = (px - W / 2) / k0 + target.x;
+    const wy = (py - H / 2) / k0 + target.y;
+    target.k = k1;
+    target.x = wx - (px - W / 2) / k1;
+    target.y = wy - (py - H / 2) / k1;
+    wake();
+  }
+
+  /* ============================== 几何 ============================== */
+
+  function convexHull(points) {
+    if (points.length < 3) return points.slice();
+    const pts = points.slice().sort((a, b) => a.x - b.x || a.y - b.y);
+    const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    const lower = [];
+    for (const p of pts) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+      lower.push(p);
+    }
+    const upper = [];
+    for (let i = pts.length - 1; i >= 0; i -= 1) {
+      const p = pts[i];
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+      upper.push(p);
+    }
+    lower.pop(); upper.pop();
+    return lower.concat(upper);
+  }
+
+  function inflate(hull, pad) {
+    const cx = hull.reduce((s, p) => s + p.x, 0) / hull.length;
+    const cy = hull.reduce((s, p) => s + p.y, 0) / hull.length;
+    return hull.map((p) => {
+      const dx = p.x - cx, dy = p.y - cy;
+      const d = Math.hypot(dx, dy) || 1;
+      return { x: p.x + (dx / d) * pad, y: p.y + (dy / d) * pad };
+    });
+  }
+
+  function roundedPath(points, radius) {
+    if (points.length < 3) return false;
+    ctx.beginPath();
+    for (let i = 0; i < points.length; i += 1) {
+      const prev = points[(i - 1 + points.length) % points.length];
+      const cur = points[i];
+      const next = points[(i + 1) % points.length];
+      const inVec = { x: cur.x - prev.x, y: cur.y - prev.y };
+      const outVec = { x: next.x - cur.x, y: next.y - cur.y };
+      const inLen = Math.hypot(inVec.x, inVec.y) || 1;
+      const outLen = Math.hypot(outVec.x, outVec.y) || 1;
+      const r = Math.min(radius, inLen / 2, outLen / 2);
+      const a = { x: cur.x - (inVec.x / inLen) * r, y: cur.y - (inVec.y / inLen) * r };
+      const b = { x: cur.x + (outVec.x / outLen) * r, y: cur.y + (outVec.y / outLen) * r };
+      if (i === 0) ctx.moveTo(a.x, a.y); else ctx.lineTo(a.x, a.y);
+      ctx.quadraticCurveTo(cur.x, cur.y, b.x, b.y);
+    }
+    ctx.closePath();
+    return true;
+  }
+
+  /* ============================== 绘制 ============================== */
+
+  const palette = () => (window.matchMedia("(prefers-color-scheme: dark)").matches ? PALETTE.dark : PALETTE.light);
+  const labelWidths = new Map();
+
+  function measureLabel(text, font) {
+    const key = font + "|" + text;
+    let w = labelWidths.get(key);
+    if (w === undefined) {
+      ctx.font = font;
+      w = ctx.measureText(text).width;
+      labelWidths.set(key, w);
+    }
+    return w;
+  }
+
+  function activeSet() {
+    const id = state.hoverId || state.focusId;
+    if (!id) return null;
+    const set = new Set([id]);
+    for (const n of model.neighbors.get(id) || []) set.add(n);
+    return set;
+  }
+
+  function drawGrid(p) {
+    const step = 28;
+    const ox = ((view.x * view.k) % step + step) % step;
+    const oy = ((view.y * view.k) % step + step) % step;
+    ctx.fillStyle = p.grid;
+    for (let x = (W / 2) % step - step + ox; x < W + step; x += step) {
+      for (let y = (H / 2) % step - step + oy; y < H + step; y += step) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function draw() {
+    const p = palette();
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = p.bg;
+    ctx.fillRect(0, 0, W, H);
+    drawGrid(p);
+
+    const intro = state.intro < 1 ? easeOutCubic(state.intro) : 1;
+    const active = activeSet();
+    const focusOnly = state.focusId && !state.hoverId;
+
+    // ---- 边 ----
+    const showAttach = view.k > 0.62 || state.mode === "array";
+    for (const e of model.edges) {
+      if (!showAttach && e.kind === "attachment") continue;
+      const a = model.byId.get(e.source), b = model.byId.get(e.target);
+      if (!a || !b) continue;
+      const x1 = sx(a.x), y1 = sy(a.y), x2 = sx(b.x), y2 = sy(b.y);
+      const inSet = !active || (active.has(a.id) && active.has(b.id));
+      let alpha = e.kind === "skeleton" ? 0.9 : 0.55 * clamp(view.k, 0.5, 1.4);
+      if (active) alpha *= inSet ? 1 : 0.12;
+      if (focusOnly) alpha *= 0.85;
+      if (state.mode === "array") alpha *= 0.4;
+      ctx.strokeStyle = e.kind === "skeleton" ? p.skeleton : p.edge;
+      ctx.globalAlpha = alpha * (0.4 + 0.6 * intro);
+      ctx.lineWidth = (e.kind === "skeleton" ? 1.3 : 0.85) * clamp(view.k, 0.7, 1.4);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // ---- 悬停 / 聚焦边界 ----
+    const drawHull = (id, mix, dashed) => {
+      if (!id || mix <= 0.01) return;
+      const center = model.byId.get(id);
+      if (!center) return;
+      const pts = [{ x: center.x, y: center.y }];
+      for (const nId of model.neighbors.get(id) || []) {
+        const n = model.byId.get(nId);
+        if (n) pts.push({ x: n.x, y: n.y });
+      }
+      if (pts.length < 3) return;
+      const screen = pts.map((q) => ({ x: sx(q.x), y: sy(q.y) }));
+      const hull = inflate(convexHull(screen), 28);
+      ctx.save();
+      ctx.globalAlpha = 0.14 * mix;
+      ctx.fillStyle = p.accent;
+      if (roundedPath(hull, 18)) {
+        ctx.fill();
+        ctx.globalAlpha = 0.5 * mix;
+        ctx.strokeStyle = p.accent;
+        ctx.lineWidth = 1.25;
+        if (dashed) ctx.setLineDash([5, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    };
+
+    if (state.focusId && state.focusId !== state.hoverId) {
+      drawHull(state.focusId, state.focusMix * (state.hoverId ? 0.45 : 1), false);
+    }
+    if (state.hoverId) drawHull(state.hoverId, state.hoverMix, false);
+
+    // ---- 节点 ----
+    for (const n of model.nodes) {
+      const r = Math.max(2.4, radiusOf(n) * view.k * (0.7 + 0.3 * intro));
+      const x = sx(n.x), y = sy(n.y);
+      if (x < -80 || y < -80 || x > W + 80 || y > H + 80) continue;
+      const inSet = !active || active.has(n.id);
+      const isHit = n.id === state.hoverId || n.id === state.focusId;
+      const isMatch = state.matches.includes(n.id);
+      ctx.globalAlpha = (inSet ? 1 : 0.12) * (0.35 + 0.65 * intro);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = p.types[n.type] || p.types.eco;
+      ctx.fill();
+      if (n.degree >= 6) {
+        ctx.globalAlpha *= 0.28;
+        ctx.beginPath();
+        ctx.arc(x, y, r + 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (isMatch && !isHit) {
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        ctx.arc(x, y, r + 4.5, 0, Math.PI * 2);
+        ctx.strokeStyle = p.accent;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+      if (isHit) {
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(x, y, r + 5, 0, Math.PI * 2);
+        ctx.strokeStyle = p.accent;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // ---- 标签（常显 + 矩形碰撞剔除）----
+    const font = "11px -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif";
+    ctx.font = font;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const placed = [];
+    const order = model.nodes.slice().sort((a, b) => {
+      const pa = a.id === state.hoverId ? 3 : a.id === state.focusId ? 2 : a.degree;
+      const pb = b.id === state.hoverId ? 3 : b.id === state.focusId ? 2 : b.degree;
+      return pb - pa;
+    });
+    for (const n of order) {
+      const inSet = !active || active.has(n.id);
+      if (!inSet) continue;
+      if (view.k < 0.45 && n.degree < 4 && n.id !== state.hoverId) continue;
+      const w = measureLabel(n.label, font);
+      const r = Math.max(2.4, radiusOf(n) * view.k);
+      const x = sx(n.x), y = sy(n.y) + r + 7;
+      if (x < -100 || x > W + 100 || y < -20 || y > H + 20) continue;
+      const rect = { x0: x - w / 2 - 3, x1: x + w / 2 + 3, y0: y - 1, y1: y + 14 };
+      let hit = false;
+      for (const q of placed) {
+        if (rect.x0 < q.x1 && rect.x1 > q.x0 && rect.y0 < q.y1 && rect.y1 > q.y0) { hit = true; break; }
+      }
+      if (hit && n.id !== state.hoverId && n.id !== state.focusId) continue;
+      placed.push(rect);
+      const strong = n.id === state.hoverId || n.id === state.focusId;
+      ctx.globalAlpha = strong ? 1 : 0.92;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = p.bg;
+      ctx.strokeText(n.label, x, y);
+      ctx.fillStyle = strong ? p.accent : p.text;
+      ctx.fillText(n.label, x, y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ============================== 动画 ============================== */
+
+  let running = false, last = 0;
+
+  function wake() {
+    if (running) return;
+    running = true;
+    last = performance.now();
+    requestAnimationFrame(frame);
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    const busy = step(dt);
+    draw();
+    if (busy) requestAnimationFrame(frame);
+    else running = false;
+  }
+
+  function step(dt) {
+    let busy = false;
+
+    if (state.intro < 1) {
+      state.intro = Math.min(1, state.intro + dt / 1.05);
+      busy = true;
+    }
+
+    const ease = 1 - Math.exp(-dt * 9);
+    const camBusy =
+      Math.abs(target.k - view.k) > 1e-4 ||
+      Math.abs(target.x - view.x) > 0.05 ||
+      Math.abs(target.y - view.y) > 0.05;
+    if (camBusy) {
+      view.x += (target.x - view.x) * ease;
+      view.y += (target.y - view.y) * ease;
+      view.k += (target.k - view.k) * ease;
+      busy = true;
+    }
+
+    if (state.inertia.x || state.inertia.y) {
+      view.x -= (state.inertia.x / view.k) * dt * 60;
+      view.y -= (state.inertia.y / view.k) * dt * 60;
+      target.x = view.x; target.y = view.y;
+      state.inertia.x *= Math.pow(0.02, dt);
+      state.inertia.y *= Math.pow(0.02, dt);
+      if (Math.hypot(state.inertia.x, state.inertia.y) < 0.05) state.inertia = { x: 0, y: 0 };
+      busy = true;
+    }
+
+    const hoverGoal = state.hoverId ? 1 : 0;
+    const focusGoal = state.focusId ? 1 : 0;
+    const rate = 1 - Math.exp(-dt * (state.hoverId ? 6 : 3.2));
+    if (Math.abs(hoverGoal - state.hoverMix) > 0.005) {
+      state.hoverMix += (hoverGoal - state.hoverMix) * rate;
+      busy = true;
+    } else state.hoverMix = hoverGoal;
+    if (Math.abs(focusGoal - state.focusMix) > 0.005) {
+      state.focusMix += (focusGoal - state.focusMix) * rate;
+      busy = true;
+    } else state.focusMix = focusGoal;
+
+    // 位置插值（布局切换 / 初次展开）
+    if (state.anim) {
+      const a = state.anim;
+      a.t = Math.min(1, a.t + dt / a.duration);
+      const e = easeOutCubic(a.t);
+      for (let i = 0; i < model.nodes.length; i += 1) {
+        model.nodes[i].x = a.from[i].x + (a.to[i].x - a.from[i].x) * e;
+        model.nodes[i].y = a.from[i].y + (a.to[i].y - a.from[i].y) * e;
+      }
+      if (a.t >= 1) state.anim = null;
+      busy = true;
+    }
+
+    return busy;
+  }
+
+  /* ============================== 布局切换 ============================== */
+
+  function applyLayout(result, animate) {
+    const map = new Map(result.pos.map((d) => [d.id, d]));
+    const to = model.nodes.map((n) => {
+      const p = map.get(n.id);
+      return { x: p ? p.x : n.x, y: p ? p.y : n.y };
+    });
+    if (animate) {
+      state.anim = {
+        from: model.nodes.map((n) => ({ x: n.x, y: n.y })),
+        to, t: 0, duration: 0.65
+      };
+    } else {
+      model.nodes.forEach((n, i) => { n.x = to[i].x; n.y = to[i].y; });
+      state.anim = null;
+    }
+    world = result.box;
+    fitView(true);
+    wake();
+  }
+
+  function relayout(animate) {
+    if (state.mode === "array") applyLayout(arrayLayout(), animate);
+    else applyLayout(forceLayout(state.seed), animate);
+  }
+
+  /* ============================== 交互 ============================== */
+
+  function hitTest(px, py) {
+    let best = null, bestD = Infinity;
+    for (const n of model.nodes) {
+      const d = Math.hypot(sx(n.x) - px, sy(n.y) - py);
+      const r = Math.max(6, radiusOf(n) * view.k + 4);
+      if (d < r && d < bestD) { best = n; bestD = d; }
+    }
+    return best;
+  }
+
+  function localPoint(e) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    const p = localPoint(e);
+    const hit = hitTest(p.x, p.y);
+    state.drag = { x: e.clientX, y: e.clientY, moved: false, hit };
+    state.inertia = { x: 0, y: 0 };
+    canvas.classList.add("dragging");
+    canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId);
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    const p = localPoint(e);
+    if (state.drag) {
+      const dx = e.clientX - state.drag.x;
+      const dy = e.clientY - state.drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 2) state.drag.moved = true;
+      if (state.drag.moved) {
+        view.x -= dx / view.k;
+        view.y -= dy / view.k;
+        target.x = view.x; target.y = view.y;
+        state.inertia = { x: -dx, y: -dy };
+        state.drag.x = e.clientX; state.drag.y = e.clientY;
+        wake();
+      }
+      return;
+    }
+    const hit = hitTest(p.x, p.y);
+    const id = hit ? hit.id : null;
+    if (id !== state.hoverId) {
+      state.hoverId = id;
+      canvas.classList.toggle("pointing", !!id);
+      wake();
+    }
+  });
+
+  const endDrag = () => {
+    if (!state.drag) return;
+    const wasMoved = state.drag.moved;
+    const hit = state.drag.hit;
+    state.drag = null;
+    canvas.classList.remove("dragging");
+    if (!wasMoved && hit) {
+      state.focusId = hit.id;
+      state.focusMix = 0.4;
+      centerOn(hit.id);
+    }
+    wake();
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+  canvas.addEventListener("pointerleave", () => {
+    if (!state.drag && state.hoverId) { state.hoverId = null; wake(); }
+  });
+
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const p = localPoint(e);
+    zoomAt(Math.exp(-e.deltaY * 0.0016), p.x, p.y);
+  }, { passive: false });
+
+  function centerOn(id) {
+    const n = model.byId.get(id);
+    if (!n) return;
+    target.x = n.x; target.y = n.y;
+    target.k = Math.max(target.k, 1.5);
+    wake();
+  }
+
+  /* ============================== 搜索 ============================== */
+
+  const input = document.getElementById("q");
+
+  function runSearch(raw) {
+    const q = raw.trim().toLowerCase();
+    if (!q) { state.matches = []; state.matchIndex = 0; wake(); return; }
+    const scored = [];
+    for (const n of model.nodes) {
+      const at = (n.label + " " + n.id).toLowerCase().indexOf(q);
+      if (at >= 0) scored.push({ id: n.id, score: at });
+    }
+    scored.sort((a, b) => a.score - b.score);
+    state.matches = scored.slice(0, 12).map((s) => s.id);
+    state.matchIndex = 0;
+    wake();
+  }
+
+  input.addEventListener("input", (e) => runSearch(e.target.value));
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      input.value = "";
+      runSearch("");
+      input.blur();
+    } else if (e.key === "Enter" && state.matches.length) {
+      if (e.shiftKey) state.matchIndex = (state.matchIndex - 1 + state.matches.length) % state.matches.length;
+      else state.matchIndex = (state.matchIndex + 1) % state.matches.length;
+      const id = state.matches[state.matchIndex];
+      state.focusId = id;
+      state.focusMix = 0.4;
+      centerOn(id);
+    }
+  });
+
+  /* ============================== 工具栏 ============================== */
+
+  const modeForce = document.getElementById("mode-force");
+  const modeArray = document.getElementById("mode-array");
+
+  function setMode(mode) {
+    if (state.mode === mode) return;
+    state.mode = mode;
+    modeForce.classList.toggle("on", mode === "force");
+    modeArray.classList.toggle("on", mode === "array");
+    relayout(true);
+  }
+  modeForce.addEventListener("click", () => setMode("force"));
+  modeArray.addEventListener("click", () => setMode("array"));
+
+  document.getElementById("shuffle").addEventListener("click", () => {
+    if (state.mode !== "force") setMode("force");
+    state.seed = (state.seed * 1103515245 + 12345) % 2147483647;
+    relayout(true);
+  });
+  document.getElementById("fit").addEventListener("click", () => fitView(false));
+  document.getElementById("zoom-in").addEventListener("click", () => zoomAt(1.3, W / 2, H / 2));
+  document.getElementById("zoom-out").addEventListener("click", () => zoomAt(1 / 1.3, W / 2, H / 2));
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "/" && document.activeElement !== input) {
+      e.preventDefault();
+      input.focus();
+      input.select();
+    } else if (e.key === "Escape") {
+      if (document.activeElement === input) return;
+      state.focusId = null;
+      state.hoverId = null;
+      input.value = "";
+      state.matches = [];
+      wake();
+    }
+  });
+
+  /* ============================== 图例 / 统计 ============================== */
+
+  function buildLegend() {
+    const p = palette();
+    const el = document.getElementById("legend");
+    el.innerHTML = "";
+    for (const [key, meta] of Object.entries(TYPE_META)) {
+      const item = document.createElement("span");
+      const dot = document.createElement("i");
+      dot.style.background = p.types[key];
+      item.appendChild(dot);
+      item.appendChild(document.createTextNode(meta.name));
+      el.appendChild(item);
+    }
+  }
+
+  function updateStats() {
+    document.getElementById("stats").textContent =
+      model.nodes.length + " 节点 · " + model.edges.length + " 边 · 缩放 " + Math.round(view.k * 100) + "%";
+  }
+
+  /* ============================== 启动 ============================== */
+
+  function boot(raw, seed) {
+    ingest(raw);
+    state.seed = seed || state.seed;
+    buildLegend();
+    resize();
+
+    const result = forceLayout(state.seed);
+    const rnd = mulberry32(9);
+    for (const n of model.nodes) {
+      n.x = (rnd() - 0.5) * 30;
+      n.y = (rnd() - 0.5) * 30;
+    }
+    const map = new Map(result.pos.map((d) => [d.id, d]));
+    state.anim = {
+      from: model.nodes.map((n) => ({ x: n.x, y: n.y })),
+      to: model.nodes.map((n) => ({ x: map.get(n.id).x, y: map.get(n.id).y })),
+      t: 0, duration: 1.05
+    };
+    world = result.box;
+    fitView(true);
+    view.k = target.k * 0.55;
+    view.x = target.x;
+    view.y = target.y;
+    state.intro = 0;
+    updateStats();
+    setInterval(updateStats, 400);
+    wake();
+  }
+
+  // 把 vault 里的 graph.json 直接拖进页面也能渲染
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const json = JSON.parse(String(reader.result));
+        const raw = json.graph && json.graph.nodes ? json.graph : json;
+        if (!raw.nodes) throw new Error("没有找到 nodes");
+        state.focusId = null;
+        state.hoverId = null;
+        state.intro = 0;
+        boot(raw, Date.now() % 100000);
+      } catch (err) {
+        console.warn("无法读取这份 JSON：", err);
+      }
+    };
+    reader.readAsText(file);
+  });
+
+  window.addEventListener("resize", resize);
+
+  boot(RAW, 7);
+})();
+</script>
+</body>
+</html>

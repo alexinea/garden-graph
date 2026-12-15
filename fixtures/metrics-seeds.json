@@ -1,0 +1,196 @@
+{
+  "about": "力导向布局在 seed 0–9 上的指标分布。跨语言实现无法逐点对齐，验收看是否落在同一分布带内，见 spec/layout.md 第八节。",
+  "graph": "graph-garden-41.json",
+  "ticks": 760,
+  "seeds": 10,
+  "runs": [
+    {
+      "seed": 0,
+      "metrics": {
+        "nodes": 41,
+        "edges": 71,
+        "crossings": 51,
+        "avgEdgeLength": 83.17,
+        "maxEdgeLength": 183.44,
+        "relativeEdgeLength": 0.2151,
+        "spread": 386.64,
+        "overlaps": 0,
+        "bbox": {
+          "width": 516,
+          "height": 386.64
+        }
+      }
+    },
+    {
+      "seed": 1,
+      "metrics": {
+        "nodes": 41,
+        "edges": 71,
+        "crossings": 36,
+        "avgEdgeLength": 82.08,
+        "maxEdgeLength": 173.64,
+        "relativeEdgeLength": 0.2255,
+        "spread": 363.96,
+        "overlaps": 0,
+        "bbox": {
+          "width": 363.96,
+          "height": 516
+        }
+      }
+    },
+    {
+      "seed": 2,
+      "metrics": {
+        "nodes": 41,
+        "edges": 71,
+        "crossings": 24,
+        "avgEdgeLength": 78.57,
+        "maxEdgeLength": 194.36,
+        "relativeEdgeLength": 0.2167,
+        "spread": 362.52,
+        "overlaps": 0,
+        "bbox": {
+          "width": 516,
+          "height": 362.52
+        }
+      }
+    },
+    {
+      "seed": 3,
+      "metrics": {
+        "nodes": 41,
+        "edges": 71,
+        "crossings": 32,
+        "avgEdgeLength": 87.47,
+        "maxEdgeLength": 195.5,
+        "relativeEdgeLength": 0.1972,
+        "spread": 443.58,
+        "overlaps": 0,
+        "bbox": {
+          "width": 516,
+          "height": 443.58
+        }
+      }
+    },
+    {
+      "seed": 4,
+      "metrics": {
+        "nodes": 41,
+        "edges": 71,
+        "crossings": 29,
+        "avgEdgeLength": 89.25,
+        "maxEdgeLength": 171.43,
+        "relativeEdgeLength": 0.2026,
+        "spread": 440.52,
+        "overlaps": 0,
+        "bbox": {
+          "width": 440.52,
+          "height": 516
+        }
+      }
+    },
+    {
+      "seed": 5,
+      "metrics": {
+        "nodes": 41,
+        "edges": 71,
+        "crossings": 43,
+        "avgEdgeLength": 90.6,
+        "maxEdgeLength": 217.62,
+        "relativeEdgeLength": 0.1758,
+        "spread": 515.22,
+        "overlaps": 0,
+        "bbox": {
+          "width": 515.22,
+          "height": 516
+        }
+      }
+    },
+    {
+      "seed": 6,
+      "metrics": {
+        "nodes": 41,
+        "edges": 71,
+        "crossings": 37,
+        "avgEdgeLength": 92.54,
+        "maxEdgeLength": 180.74,
+        "relativeEdgeLength": 0.188,
+        "spread": 492.18,
+        "overlaps": 0,
+        "bbox": {
+          "width": 516,
+          "height": 492.18
+        }
+      }
+    },
+    {
+      "seed": 7,
+      "metrics": {
+        "nodes": 41,
+        "edges": 71,
+        "crossings": 28,
+        "avgEdgeLength": 90.79,
+        "maxEdgeLength": 187.78,
+        "relativeEdgeLength": 0.2048,
+        "spread": 443.34,
+        "overlaps": 0,
+        "bbox": {
+          "width": 443.34,
+          "height": 516
+        }
+      }
+    },
+    {
+      "seed": 8,
+      "metrics": {
+        "nodes": 41,
+        "edges": 71,
+        "crossings": 36,
+        "avgEdgeLength": 87.3,
+        "maxEdgeLength": 197.04,
+        "relativeEdgeLength": 0.2184,
+        "spread": 399.78,
+        "overlaps": 0,
+        "bbox": {
+          "width": 399.78,
+          "height": 516
+        }
+      }
+    },
+    {
+      "seed": 9,
+      "metrics": {
+        "nodes": 41,
+        "edges": 71,
+        "crossings": 35,
+        "avgEdgeLength": 87.47,
+        "maxEdgeLength": 184.83,
+        "relativeEdgeLength": 0.203,
+        "spread": 430.86,
+        "overlaps": 0,
+        "bbox": {
+          "width": 516,
+          "height": 430.86
+        }
+      }
+    }
+  ],
+  "ranges": {
+    "crossings": {
+      "min": 24,
+      "max": 51
+    },
+    "avgEdgeLength": {
+      "min": 78.57,
+      "max": 92.54
+    },
+    "relativeEdgeLength": {
+      "min": 0.1758,
+      "max": 0.2255
+    },
+    "spread": {
+      "min": 362.52,
+      "max": 515.22
+    }
+  }
+}

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>garden-graph · live</title>
+<style>
+  :root { color-scheme: light; }
+  html, body { margin: 0; height: 100%; background: #fbfaf7; color: #23211e;
+    font: 13px -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid rgba(35,33,30,.1); }
+  header h1 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .02em; }
+  header .spacer { flex: 1; }
+  #search { width: 200px; padding: 5px 9px; border: 1px solid rgba(35,33,30,.16); border-radius: 7px;
+    background: #fff; font: inherit; color: inherit; outline: none; }
+  #search:focus { border-color: rgba(63,111,216,.55); box-shadow: 0 0 0 3px rgba(63,111,216,.12); }
+  .modes { display: flex; gap: 4px; background: rgba(35,33,30,.05); padding: 3px; border-radius: 8px; }
+  .modes button { border: 0; background: transparent; font: inherit; color: #6b665e; padding: 4px 10px;
+    border-radius: 6px; cursor: pointer; }
+  .modes button[aria-pressed="true"] { background: #fff; color: #23211e; box-shadow: 0 1px 2px rgba(35,33,30,.12); }
+  #meta { color: #8b857c; font-variant-numeric: tabular-nums; min-width: 180px; text-align: right; }
+  #stage { flex: 1; min-height: 0; position: relative; }
+  #hud { padding: 6px 16px; color: #8b857c; border-bottom: 1px solid rgba(35,33,30,.06); }
+  kbd { font: inherit; border: 1px solid rgba(35,33,30,.16); border-bottom-width: 2px; border-radius: 4px;
+    padding: 0 4px; background: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>garden-graph</h1>
+  <input id="search" type="search" placeholder="搜索节点…" autocomplete="off" spellcheck="false">
+  <div class="modes" role="group" aria-label="布局模式">
+    <button data-mode="force" aria-pressed="true">力导向</button>
+    <button data-mode="constellation" aria-pressed="false">星座</button>
+    <button data-mode="array" aria-pressed="false">列阵</button>
+  </div>
+  <span class="spacer"></span>
+  <span id="meta"></span>
+</header>
+<div id="hud">滚轮缩放 · 拖拽平移（松手有惯性）· 点击聚焦 · <kbd>↑</kbd><kbd>↓</kbd> 切换 · <kbd>Esc</kbd> 取消 · 双击复位</div>
+<div id="stage"></div>
+
+<script type="importmap">
+  {
+    "imports": {
+      "@alexinea/garden-graph-core": "../packages/core/dist/index.js"
+    }
+  }
+</script>
+
+<script type="module">
+  import { createGraph } from "../packages/canvas/dist/index.js";
+
+  const stage = document.getElementById("stage");
+  const meta = document.getElementById("meta");
+  const search = document.getElementById("search");
+  const modeButtons = [...document.querySelectorAll(".modes button")];
+
+  const response = await fetch("../fixtures/graph-garden-41.json");
+  const graph = await response.json();
+  const base = `${graph.nodes.length} 节点 / ${graph.edges.length} 边`;
+
+  // 星座模式的环半径是"词汇表"的事：这份 fixture 用的是 core/render/inter/eco，
+  // 不在 core 默认那套 event/organization/person/keyword 里，所以自己按类型顺序铺环。
+  const types = [...new Set(graph.nodes.map((node) => node.type ?? ""))].filter(Boolean).sort();
+  const constellationRings = Object.fromEntries(
+    types.map((type, index) => [type, Number((0.34 + index * 0.2).toFixed(2))]),
+  );
+
+  const handle = createGraph({
+    container: stage,
+    graph,
+    seed: 7,
+    constellationRings,
+    onSelect: (id) => {
+      meta.textContent = id ? `选中 ${id}` : base;
+    },
+    onFocusChange: (id) => {
+      if (!id) meta.textContent = search.value ? `命中 ${handle.matches.size}` : base;
+    },
+  });
+
+  meta.textContent = `${base} · seed 7`;
+  // 让画布先拿到焦点：方向键、Esc 不用先点一下才生效。
+  handle.canvas.focus({ preventScroll: true });
+
+  let query = "";
+  search.addEventListener("input", () => {
+    query = search.value;
+    const matches = handle.setSearch(query);
+    meta.textContent = query ? `命中 ${matches.size}` : `${base} · seed 7`;
+  });
+
+  search.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && query) {
+      event.preventDefault();
+      handle.focusNext(1);
+      // 焦点交回画布，方向键才能继续在图里跳。
+      handle.canvas.focus();
+    }
+  });
+
+  for (const button of modeButtons) {
+    button.addEventListener("click", () => {
+      const mode = button.dataset.mode;
+      handle.setMode(mode);
+      for (const other of modeButtons) other.setAttribute("aria-pressed", String(other === button));
+      meta.textContent = `${base} · ${button.textContent}`;
+      handle.setSearch(query);
+    });
+  }
+
+  window.__garden = handle;
+</script>
+</body>
+</html>
