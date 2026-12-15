@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rootDir": "src",
+    "outDir": "dist",
+    "paths": {
+      "@alexinea/garden-graph": ["../canvas/dist/index.d.ts"],
+      "@alexinea/garden-graph-core": ["../core/dist/index.d.ts"]
+    }
+  }
+}

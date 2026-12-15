@@ -5,6 +5,8 @@ dist/
 coverage/
 *.tsbuildinfo
 .turbo/
+# demo 打包产物，由 `pnpm demos` 生成
+sample/bindings/*-demo.js
 .DS_Store
 Thumbs.db
 *.log

@@ -13,6 +13,14 @@ export default defineConfig({
         find: /^@alexinea\/garden-graph$/,
         replacement: fileURLToPath(new URL("./packages/canvas/src/index.ts", import.meta.url)),
       },
+      {
+        find: /^@alexinea\/garden-graph-react$/,
+        replacement: fileURLToPath(new URL("./packages/react/src/index.ts", import.meta.url)),
+      },
+      {
+        find: /^@alexinea\/garden-graph-vue$/,
+        replacement: fileURLToPath(new URL("./packages/vue/src/index.ts", import.meta.url)),
+      },
     ],
   },
   test: {

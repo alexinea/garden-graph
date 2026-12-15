@@ -29,6 +29,14 @@ export type { Canvas2D, RenderOptions } from "./renderer.js";
 export { GRID_STEP, LABEL_FONT, darkTheme, defaultTheme, lightTheme, themeFor } from "./theme.js";
 export type { GraphTheme } from "./theme.js";
 
-// 保留给 wiring 测试与宿主的透传
+// 保留给 wiring 测试与宿主的透传。绑定包只依赖 canvas 这一个包，
+// 所以图数据与布局的类型也必须从这里出得去。
 export { fnv1a } from "@alexinea/garden-graph-core";
-export type { GraphData, GraphEdge, GraphNode, NodeId } from "@alexinea/garden-graph-core";
+export type {
+  GraphData,
+  GraphEdge,
+  GraphNode,
+  Layout,
+  LooseGraph,
+  NodeId,
+} from "@alexinea/garden-graph-core";

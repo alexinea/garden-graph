@@ -1,2 +1,7 @@
 packages:
   - "packages/*"
+
+# esbuild 的 postinstall 要下载平台二进制，pnpm 默认拦下；
+# 不显式放行的话 demo 打包跑不起来。
+allowBuilds:
+  esbuild: true

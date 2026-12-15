@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>garden-graph · React 绑定</title>
+<style>
+  body { margin: 0; background: #fbfaf7; color: #222;
+         font: 13px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="module" src="./react-demo.js"></script>
+<script type="module">
+  // 自动烟测：?auto=1 依次点「换子集 / 复原 / 列阵」，
+  // 每一步读状态行断言，最后停在列阵——截图能同时看到文字结果与画面变化。
+  if (new URLSearchParams(location.search).get("auto") === "1") {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const status = () => document.getElementById("status")?.textContent ?? "";
+    const click = (text) =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)?.click();
+
+    (async () => {
+      await wait(1200);
+      const initial = status();
+
+      click("换子集");
+      await wait(500);
+      const subset = status();
+
+      click("复原");
+      await wait(500);
+      const restored = status();
+
+      click("列阵");
+      await wait(500);
+      const array = status();
+
+      const ok =
+        /41 节点/.test(initial) &&
+        /20 节点/.test(subset) &&
+        /41 节点/.test(restored) &&
+        /列阵/.test(array);
+
+      document.title = ok ? "PASS" : "FAIL";
+      const tag = document.createElement("div");
+      tag.textContent = `auto: ${initial} → ${subset} → ${restored} → ${array} ⇒ ${ok ? "PASS" : "FAIL"}`;
+      tag.style.cssText = "padding:8px 12px;font:12px ui-monospace,Consolas,monospace;color:#555";
+      document.body.appendChild(tag);
+    })();
+  }
+</script>
+</body>
+</html>
