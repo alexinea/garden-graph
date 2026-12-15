@@ -179,6 +179,12 @@ type Layout = Readonly<Record<NodeId, LayoutPoint>>;
 type EdgeKind = "skeleton" | "attachment";   // attachment edges render by confidence
 ```
 
+**Two point types, and they do not interchange.** A `Layout` stores tuples; camera and geometry functions take `{ x, y }`. Passing `layout[id]` straight into `worldToScreen` yields `NaN` with no error — it reads `point.x` off an array. Convert at the boundary:
+
+```ts
+const p = worldToScreen(camera, { x: layout[id][0], y: layout[id][1] });
+```
+
 `LooseGraph` is the loose input shape (`nodes`/`edges`, tuples allowed, `links` accepted as an alias). `GraphData` is the strict shape the canvas expects. Both are structural — no classes to construct.
 
 ---
