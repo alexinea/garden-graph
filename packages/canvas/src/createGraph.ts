@@ -7,28 +7,24 @@
  */
 
 import {
-  assignLayout,
-  arrayLayout,
   fitCamera,
-  forceLayout,
   layoutBounds,
   nearestIndex,
-  normalizeGraph,
   panBy,
   stepInertia,
   worldToScreen,
   zoomAt,
 } from "@alexinea/garden-graph-core";
 import type { Camera, Layout, LooseGraph, NodeId, Viewport } from "@alexinea/garden-graph-core";
-import { buildScene } from "./scene.js";
 import type { Scene } from "./scene.js";
 import { renderFrame } from "./renderer.js";
 import type { GraphTheme } from "./theme.js";
 import { defaultTheme } from "./theme.js";
 import { matchNodes, nextId, pinchBetween, readingOrder, velocityFromSamples } from "./interaction.js";
+import type { GraphMode } from "./modes.js";
+import { planSwap, planSwapOn } from "./swap.js";
 
-/** 三种布局各自回答一个问题：关系结构（force）、类型分布（constellation）、总量清点（array）。 */
-export type GraphMode = "force" | "constellation" | "array";
+export type { GraphMode };
 
 export interface CreateGraphOptions {
   container: HTMLElement;
@@ -50,6 +46,16 @@ export interface CreateGraphOptions {
   constellationRings?: Readonly<Record<string, number>>;
 }
 
+export interface SetGraphOptions {
+  /** 宿主已经算好布局就传进来，省一次重算。 */
+  layout?: Layout;
+  /**
+   * 换图后是否重新适配视口。默认 `false`：用户正看着的时候换数据，
+   * 视口不该跳。只有从空图变成有图时才会自动复位。
+   */
+  refit?: boolean;
+}
+
 export interface GraphHandle {
   readonly canvas: HTMLCanvasElement;
   readonly scene: Scene;
@@ -59,6 +65,11 @@ export interface GraphHandle {
   readonly focusId: NodeId | null;
   render(): void;
   fit(): void;
+  /**
+   * 换一张图。焦点、选中、视口默认都保留，只清掉已经不存在的节点——
+   * 这是增量更新（增删几个节点）与整图替换共用的入口。
+   */
+  setGraph(graph: LooseGraph, options?: SetGraphOptions): void;
   setHover(id: NodeId | null): void;
   setFocus(id: NodeId | null): void;
   setSearch(query: string): ReadonlySet<NodeId>;
@@ -84,19 +95,18 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
   const padding = options.padding ?? 56;
   const seed = options.seed ?? 0;
 
-  const normalized = normalizeGraph(graph);
   let mode: GraphMode = options.mode ?? "force";
-  let layout: Layout = options.layout ?? layoutFor(mode);
-  let scene: Scene = buildScene(normalized, layout);
 
-  function layoutFor(next: GraphMode): Layout {
-    if (next === "constellation") {
-      return assignLayout(normalized.nodes, options.constellationRings ? { rings: options.constellationRings } : {});
-    }
-
-    if (next === "array") return arrayLayout(normalized.nodes);
-    return forceLayout(normalized.nodes, normalized.edges, {}, seed);
-  }
+  // 初始挂载也走 planSwap：三条入口共用同一条收敛路径，坐标不会因为入口不同而变。
+  const initial = planSwap(graph, {
+    mode,
+    layout: options.layout,
+    seed,
+    constellationRings: options.constellationRings,
+  });
+  let normalized = initial.graph;
+  let layout = initial.layout;
+  let scene = initial.scene;
 
   const canvas = document.createElement("canvas");
   canvas.style.display = "block";
@@ -128,6 +138,33 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       viewport = { width: Math.max(1, rect.width), height: Math.max(1, rect.height) };
       camera = fitCamera(bounds, viewport, padding + FIT_ALLOWANCE);
     }
+  }
+
+  /**
+   * 把一次换图/换布局的计算结果落到闭包状态上。
+   *
+   * 焦点与选中的存亡由 `planSwap` 判定（节点还在就留），这里只负责在变化时通知宿主——
+   * 不通知的话，宿主侧的高亮面板会指着一个已经消失的节点。
+   */
+  function applyPlanned(planned: ReturnType<typeof planSwap>, notify: boolean): void {
+    normalized = planned.graph;
+    layout = planned.layout;
+    scene = planned.scene;
+
+    if (hoverId && !scene.byId.has(hoverId)) hoverId = null;
+
+    const focusChanged = planned.focusId !== focusId;
+    const selectionChanged = planned.selectedId !== selectedId;
+    focusId = planned.focusId;
+    selectedId = planned.selectedId;
+
+    // 命中集合按新场景过滤：留着的继续高亮，消失的自动掉出。
+    matchOrder = matchOrder.filter((id) => scene.byId.has(id));
+    matches = new Set(matchOrder);
+
+    if (!notify) return;
+    if (focusChanged) options.onFocusChange?.(focusId);
+    if (selectionChanged) options.onSelect?.(selectedId);
   }
 
   function resize(): void {
@@ -491,19 +528,36 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     setMode(next: GraphMode) {
       if (next === mode) return;
       mode = next;
-      layout = layoutFor(next);
-      scene = buildScene(normalized, layout);
-
-      // 换布局后原焦点可能不存在了（同一张图不会，但宿主可能换了图再调）。
-      if (focusId && !scene.byId.has(focusId)) {
-        focusId = null;
-        selectedId = null;
-      }
-
-      matchOrder = matchOrder.filter((id) => scene.byId.has(id));
-      matches = new Set(matchOrder);
+      applyPlanned(
+        planSwapOn(normalized, {
+          mode,
+          seed,
+          constellationRings: options.constellationRings,
+          focusId,
+          selectedId,
+        }),
+        false,
+      );
       fit();
       draw();
+    },
+    setGraph(next: LooseGraph, setOptions?: SetGraphOptions) {
+      const hadNodes = scene.nodes.length > 0;
+      applyPlanned(
+        planSwap(next, {
+          mode,
+          layout: setOptions?.layout,
+          seed,
+          constellationRings: options.constellationRings,
+          focusId,
+          selectedId,
+        }),
+        true,
+      );
+
+      // 从空图换到有图才自动复位；其余情况保持用户的观察位置。
+      if (setOptions?.refit === true || !hadNodes) fit();
+      schedule();
     },
     focusNext,
     destroy() {

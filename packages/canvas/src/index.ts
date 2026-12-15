@@ -6,7 +6,16 @@
  */
 
 export { createGraph } from "./createGraph.js";
-export type { CreateGraphOptions, GraphHandle, GraphMode } from "./createGraph.js";
+export type { CreateGraphOptions, GraphHandle, GraphMode, SetGraphOptions } from "./createGraph.js";
+
+export { layoutForGraph } from "./modes.js";
+export type { LayoutOptions } from "./modes.js";
+
+export { planSwap, planSwapOn } from "./swap.js";
+export type { SwapInput, SwapResult } from "./swap.js";
+
+export { createSync } from "./sync.js";
+export type { SyncController, SyncOptions, SyncProps, SyncResult, SyncTarget } from "./sync.js";
 
 export { matchNodes, midpoint, nextId, pinchBetween, readingOrder, spanOf, velocityFromSamples } from "./interaction.js";
 export type { MatchOptions, PinchPair, PinchStep, ScreenPoint } from "./interaction.js";
