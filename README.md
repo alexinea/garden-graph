@@ -4,6 +4,8 @@
 
 A framework-agnostic Canvas 2D graph engine for knowledge gardens: deterministic force layout, always-on labels with collision culling, two-level hover boundaries, and an inertial camera.
 
+Cards are a layer, not a mode: `shapes: { card: true }` turns every node into a rectangle, packed so nothing overlaps, and all three layouts keep working underneath.
+
 > Status: **0.1.0**. Layouts are pinned by fixtures; the M3 interaction set is complete and the React / Vue bindings have landed (M5). `0.x` follows semver-for-prerelease — minor bumps may change behaviour, patch bumps never do. Layout coordinates are part of the contract.
 
 ## Install
@@ -110,11 +112,12 @@ Requires Node 20+ and pnpm 11+.
 
 Two samples, deliberately different in kind.
 
-**`sample/live.html` — the current implementation.** 116 lines that import `packages/canvas/dist/index.js` as an ES module and drive it through `createGraph()`. Everything the library does is here: three layout modes, search, keyboard focus, inertial pan, `Esc`, pinch.
+**`sample/live.html` — the current implementation.** Imports `packages/canvas/dist/index.js` as an ES module and drives it through `createGraph()`. Everything the library does is here: three layout modes, search, keyboard focus, inertial pan, `Esc`, pinch, and a card toggle.
 
 ```bash
 pnpm build
 node tools/serve.mjs        # http://localhost:4173/sample/live.html
+                            # ?cards=1 card graph · &mode=array|constellation
 ```
 
 **`sample/bindings/` — the two framework bindings.** `react.html` and `vue.html` are bundled from `react-demo.tsx` / `vue-demo.ts` by `pnpm demos`; each drives the same fixture through the binding, with mode buttons, search and a subset/restore swap. Append `?auto=1` and the page runs the sequence itself, asserting the node count after every step and setting `document.title` to `PASS` — that is how the screenshots were taken. The React one renders inside `StrictMode` on purpose, so the double-mount path is exercised every time.

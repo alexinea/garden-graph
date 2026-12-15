@@ -81,6 +81,20 @@ export function pointInPolygon(point: Point, polygon: readonly Point[]): boolean
 }
 
 /**
+ * 从矩形中心朝 target 射出，取与矩形边框的交点。
+ * 卡片图用它把连线端点收在卡片边缘，而不是压在卡片中心。
+ */
+export function rectPort(center: Point, target: Point, hw: number, hh: number): Point {
+  const dx = target.x - center.x;
+  const dy = target.y - center.y;
+  if (!dx && !dy) return { x: center.x, y: center.y };
+  const tx = dx ? hw / Math.abs(dx) : Infinity;
+  const ty = dy ? hh / Math.abs(dy) : Infinity;
+  const t = Math.min(tx, ty);
+  return { x: center.x + dx * t, y: center.y + dy * t };
+}
+
+/**
  * 最近点下标，超过 maxDistance 返回 -1。
  * 命中测试用真实距离而不是包围盒，节点密集时手感差别很明显。
  */

@@ -1,9 +1,13 @@
 /**
  * 场景：把「规范化图 + 布局」压成渲染器要的最小结构。
  * 与 DOM 无关，纯数据，方便测试与将来给 C# 侧做镜像。
+ *
+ * 边的端点在这里就定下来（D12）：五端各算一遍"中心连线与卡片边框求交"，
+ * 必然有端算错，而错的表现只是"线差几个像素"，极难发现。放在这里还有一个
+ * 好处——`buildScene` 本来就每次布局后重跑，缓存失效问题天然不存在。
  */
 
-import { radiusPx } from "@alexinea/garden-graph-core";
+import { WORLD_SCALE, radiusPx, rectPort } from "@alexinea/garden-graph-core";
 import type { EdgeKind, Layout, NodeId, NodeShape, NormalizedGraph } from "@alexinea/garden-graph-core";
 
 export interface SceneNode {
@@ -27,6 +31,14 @@ export interface SceneEdge {
   source: NodeId;
   target: NodeId;
   kind: EdgeKind;
+  /** 世界坐标下的端点：圆节点是圆心，卡片是边框交点。 */
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** 端点是否落在卡片边框上（渲染时补一个小圆环）。 */
+  port1: boolean;
+  port2: boolean;
 }
 
 export interface Scene {
@@ -34,6 +46,12 @@ export interface Scene {
   edges: SceneEdge[];
   byId: Map<NodeId, SceneNode>;
   neighbors: Map<NodeId, Set<NodeId>>;
+}
+
+/** 卡片的半宽半高，世界单位。圆节点返回 null。 */
+export function nodeHalf(node: SceneNode): { hw: number; hh: number } | null {
+  if (node.shape !== "rect" || !node.w || !node.h) return null;
+  return { hw: node.w / 2 / WORLD_SCALE, hh: node.h / 2 / WORLD_SCALE };
 }
 
 export function buildScene(graph: NormalizedGraph, layout: Layout): Scene {
@@ -61,8 +79,31 @@ export function buildScene(graph: NormalizedGraph, layout: Layout): Scene {
 
   const edges: SceneEdge[] = [];
   for (const edge of graph.edges) {
-    if (!byId.has(edge.source) || !byId.has(edge.target)) continue;
-    edges.push({ source: edge.source, target: edge.target, kind: edge.kind });
+    const a = byId.get(edge.source);
+    const b = byId.get(edge.target);
+    if (!a || !b) continue;
+
+    // 每端朝对方中心射一条射线，交点落在自己的边框上——只有一端是卡片时也只收那一端。
+    const halfA = nodeHalf(a);
+    const halfB = nodeHalf(b);
+    const from = halfA
+      ? rectPort({ x: a.x, y: a.y }, { x: b.x, y: b.y }, halfA.hw, halfA.hh)
+      : { x: a.x, y: a.y };
+    const to = halfB
+      ? rectPort({ x: b.x, y: b.y }, { x: a.x, y: a.y }, halfB.hw, halfB.hh)
+      : { x: b.x, y: b.y };
+
+    edges.push({
+      source: edge.source,
+      target: edge.target,
+      kind: edge.kind,
+      x1: from.x,
+      y1: from.y,
+      x2: to.x,
+      y2: to.y,
+      port1: halfA !== null,
+      port2: halfB !== null,
+    });
   }
 
   return { nodes, edges, byId, neighbors: graph.neighbors as Map<NodeId, Set<NodeId>> };

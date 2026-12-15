@@ -13,7 +13,7 @@ garden-graph 的能力，而是把插件里已经验证过的能力**回移**到
 
 | # | 能力 | 现在的实现位置 | 回移形态 | 优先级 |
 | --- | --- | --- | --- | --- |
-| 1 | 卡片图谱：每类节点一套卡片尺寸（`person 196×68` / `event 212×80` / `keyword 184×58` / `organization 200×68`）、端口圆环画在卡片边框线上、DOM 卡片层与 canvas 双视图切换 | 插件 `main.ts`：`CARD_SIZE`、`cardHalf()`、`rectPort()`、`rebuildCards()`、`createCardEl()`、`syncCards()` | 引擎侧新增"第二层"：矩形节点 + 端口几何 + 矩形命中；DOM 卡片层由宿主渲染，引擎只给屏幕坐标 | **P0**（用户明确要求） |
+| 1 | 卡片图谱：每类节点一套卡片尺寸（`person 196×68` / `event 212×80` / `keyword 184×58` / `organization 200×68`）、端口圆环画在卡片边框线上、DOM 卡片层与 canvas 双视图切换 | 插件 `main.ts`：`CARD_SIZE`、`cardHalf()`、`rectPort()`、`rebuildCards()`、`createCardEl()`、`syncCards()` | 引擎侧新增"第二层"：矩形节点 + 端口几何 + 矩形命中；DOM 卡片层由宿主渲染，引擎只给屏幕坐标 | **P0 · 已回移**（见下） |
 | 2 | 小地图（视口矩形 + 全图缩略） | `buildMinimap()` / `updateMinimap()` | 引擎可选模块：独立 canvas，读同一份 scene 与 camera | P1 |
 | 3 | 头像气泡（人物/组织头像，按类型扩散动画） | `resolveGraphAvatar()`、`avatarFor()`、`bubbleStart` | 引擎开 overlay 钩子：`drawOverlay(ctx, frame)`，头像由宿主解码与缓存 | P1 |
 | 4 | 悬停卡片（DOM 浮层，含简介、头衔、关系数） | `src/ui/hover-tip.ts` | 不进引擎；引擎只需 `onHover(id, screenPoint)` 回调 | P1 |
@@ -40,3 +40,20 @@ garden-graph 的能力，而是把插件里已经验证过的能力**回移**到
 先做 #1（卡片图谱）：它是宿主独有的核心差异，而且一旦引擎能表达"矩形节点"，
 #2 小地图、#3 头像、#4 悬停卡片都只是"在同一个坐标上多画一样东西"，
 后面几项会顺很多。反过来先做 #6/#7 这类时序与参数，回移完成后仍看不到收益。
+
+## #1 回移现状（2026-12-15）
+
+引擎侧已落地，插件侧尚未切换（切换是下一步，且必须先于正式版换依赖）：
+
+| 插件能力 | 引擎里的落点 | 差异 |
+| --- | --- | --- |
+| `CARD_SIZE` 尺寸表 | `DEFAULT_CARD_SIZE` + `shapes.size` 按类型覆盖（D10） | 引擎允许覆盖，插件不需要 |
+| `cardHalf()` | `cardHalfWorld(node, WORLD_SCALE)` | 口径一致，都是"px / 300" |
+| `rectPort()` | `rectPort(center, target, hw, hh)`（core 几何） | 逐行等价 |
+| 连线端点收口 | `buildScene` 写 `SceneEdge.x1..y2` + `port1/port2`（D12） | 五端共用，不再各算一遍 |
+| 卡片排布（`cardLayout()`） | `cardPack()`（D11） | 同名同算法：按面积反推地盘、AABB 分离、弱回锚、收尾纯分离；新增 `aspect` 先拉伸（对应插件 `forceAspect()`） |
+| 矩形命中 | `hitTest()` 按 shape 分派 AABB | 卡片优先于圆点 |
+| 卡片绘制 | `drawCard()`：白底、类型色边框与左色条、卡内截断标题 | **不等价**：插件用 DOM 卡片（图标、副标题、徽章），引擎只画"能读的矩形"；细内容由宿主 overlay |
+
+还没回移的（仍是插件独有）：DOM 卡片层的同步、双视图切换、卡片内多维内容。
+引擎只保证坐标、尺寸、命中与端口正确——这三件事一旦五端各写一份，必然对不齐。

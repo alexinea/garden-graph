@@ -9,6 +9,7 @@
  */
 
 import {
+  CARD_PORT,
   WORLD_SCALE,
   convexHull,
   inflatePolygon,
@@ -16,7 +17,7 @@ import {
 } from "@alexinea/garden-graph-core";
 import type { Camera, NodeId, Point, Viewport } from "@alexinea/garden-graph-core";
 import { activeSet } from "./scene.js";
-import type { Scene } from "./scene.js";
+import type { Scene, SceneNode } from "./scene.js";
 import { GRID_STEP, LABEL_FONT, defaultTheme } from "./theme.js";
 import type { GraphTheme } from "./theme.js";
 
@@ -143,16 +144,16 @@ interface EdgePass {
 
 function drawEdges(ctx: Canvas2D, scene: Scene, camera: Camera, theme: GraphTheme, pass: EdgePass): void {
   const showAttachment = pass.k > 0.62 || pass.arrayMode === true;
+  const showPorts = pass.k > 0.5;
 
   for (const edge of scene.edges) {
     if (!showAttachment && edge.kind === "attachment") continue;
-    const a = scene.byId.get(edge.source);
-    const b = scene.byId.get(edge.target);
-    if (!a || !b) continue;
 
-    const from = worldToScreen(camera, { x: a.x, y: a.y });
-    const to = worldToScreen(camera, { x: b.x, y: b.y });
-    const inSet = !pass.active || (pass.active.has(a.id) && pass.active.has(b.id));
+    const from = worldToScreen(camera, { x: edge.x1, y: edge.y1 });
+    const to = worldToScreen(camera, { x: edge.x2, y: edge.y2 });
+    const inSet =
+      !pass.active ||
+      (pass.active.has(edge.source) && pass.active.has(edge.target));
 
     let alpha = edge.kind === "skeleton" ? 0.9 : 0.55 * clamp(pass.k, 0.5, 1.4);
     if (pass.active) alpha *= inSet ? 1 : 0.12;
@@ -165,6 +166,20 @@ function drawEdges(ctx: Canvas2D, scene: Scene, camera: Camera, theme: GraphThem
     ctx.beginPath();
     ctx.moveTo(from.x, from.y);
     ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+
+    // 卡片端口：圆心落在边框交点上，缩放太小就省略，免得糊成一片。
+    if (!showPorts || (!edge.port1 && !edge.port2)) continue;
+    ctx.beginPath();
+    const r = Math.max(1.4, CARD_PORT.radius * clamp(pass.k, 0.6, 1.6));
+    if (edge.port1) ctx.moveTo(from.x + r, from.y);
+    if (edge.port1) ctx.arc(from.x, from.y, r, 0, Math.PI * 2);
+    if (edge.port2) ctx.moveTo(to.x + r, to.y);
+    if (edge.port2) ctx.arc(to.x, to.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = theme.background;
+    ctx.fill();
+    ctx.strokeStyle = edge.kind === "skeleton" ? theme.skeleton : theme.edge;
+    ctx.lineWidth = CARD_PORT.stroke * clamp(pass.k, 0.6, 1.6);
     ctx.stroke();
   }
 }
@@ -241,14 +256,35 @@ function drawNodes(
 ): void {
   for (const node of scene.nodes) {
     const point = worldToScreen(camera, { x: node.x, y: node.y });
-    if (point.x < -80 || point.y < -80 || point.x > viewport.width + 80 || point.y > viewport.height + 80) continue;
+    const isCard = node.shape === "rect" && Boolean(node.w) && Boolean(node.h);
 
-    const radius = Math.max(2.4, node.radius * pass.k * (0.7 + 0.3 * pass.intro));
+    if (isCard) {
+      const halfW = ((node.w as number) * pass.k) / 2 + 8;
+      const halfH = ((node.h as number) * pass.k) / 2 + 8;
+      if (
+        point.x < -halfW ||
+        point.y < -halfH ||
+        point.x > viewport.width + halfW ||
+        point.y > viewport.height + halfH
+      ) {
+        continue;
+      }
+    } else if (point.x < -80 || point.y < -80 || point.x > viewport.width + 80 || point.y > viewport.height + 80) {
+      continue;
+    }
+
     const inSet = !pass.active || pass.active.has(node.id);
     const isHit = node.id === pass.hoverId || node.id === pass.focusId;
     const isMatch = pass.matches?.has(node.id) ?? false;
+    const alpha = (inSet ? 1 : 0.12) * (0.35 + 0.65 * pass.intro);
 
-    ctx.globalAlpha = (inSet ? 1 : 0.12) * (0.35 + 0.65 * pass.intro);
+    if (isCard) {
+      drawCard(ctx, node, point, pass.k, theme, alpha, isHit, isMatch);
+      continue;
+    }
+
+    const radius = Math.max(2.4, node.radius * pass.k * (0.7 + 0.3 * pass.intro));
+    ctx.globalAlpha = alpha;
     ctx.beginPath();
     ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
     ctx.fillStyle = (node.type ? theme.types[node.type] : undefined) ?? theme.fallback;
@@ -279,6 +315,101 @@ function drawNodes(
       ctx.stroke();
     }
   }
+}
+
+/**
+ * 一张卡片：白底 + 类型色边框 + 左侧色条 + 卡内标题。
+ * 不做多维内容（副标题、图标、徽章）——那是宿主用 DOM 卡片层叠上去的事，
+ * 引擎只保证"位置、尺寸、朝向对了"，否则五端各画一套，永远对不齐。
+ */
+function drawCard(
+  ctx: Canvas2D,
+  node: SceneNode,
+  point: { x: number; y: number },
+  k: number,
+  theme: GraphTheme,
+  alpha: number,
+  isHit: boolean,
+  isMatch: boolean,
+): void {
+  const w = (node.w as number) * k;
+  const h = (node.h as number) * k;
+  if (w < 6 || h < 6) return;
+
+  const hw = w / 2;
+  const hh = h / 2;
+  const radius = Math.min(9 * k, hw, hh);
+  const color = (node.type ? theme.types[node.type] : undefined) ?? theme.fallback;
+  const rail = Math.min(3 * k, w * 0.08);
+
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  roundedRect(ctx, point.x - hw, point.y - hh, w, h, radius);
+  ctx.fillStyle = theme.card ?? theme.background;
+  ctx.fill();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1, 1.2 * k);
+  ctx.stroke();
+
+  ctx.globalAlpha = alpha * 0.9;
+  ctx.fillStyle = color;
+  ctx.fillRect(point.x - hw + 1, point.y - hh + radius * 0.6, rail, h - radius * 1.2);
+
+  // 标题：卡内居中，超宽截断。放大到看不清的倍率时直接省掉文字。
+  if (h >= 14) {
+    ctx.font = LABEL_FONT;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const label = node.label ?? node.id;
+    const room = w - rail - 10 * k;
+    const text = room > 8 ? truncate(ctx, label, room) : "";
+    if (text) {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = theme.text;
+      ctx.fillText(text, point.x - hw + rail + 5 * k, point.y);
+    }
+  }
+
+  if (isMatch && !isHit) {
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath();
+    roundedRect(ctx, point.x - hw - 3, point.y - hh - 3, w + 6, h + 6, radius + 3);
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+
+  if (isHit) {
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    roundedRect(ctx, point.x - hw - 3.5, point.y - hh - 3.5, w + 7, h + 7, radius + 3);
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  }
+}
+
+function roundedRect(ctx: Canvas2D, x: number, y: number, w: number, h: number, radius: number): void {
+  const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/** 按可用宽度截断，二分找最长前缀 + 省略号。 */
+function truncate(ctx: Canvas2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo > 0 ? `${text.slice(0, lo)}…` : "";
 }
 
 interface LabelPass {
@@ -315,6 +446,8 @@ function drawLabels(
   });
 
   for (const node of ordered) {
+    // 卡片的标题画在卡里，不再在卡下面另起一行——否则一张卡带两行字，密集时糊成一团。
+    if (node.shape === "rect") continue;
     const inSet = !pass.active || pass.active.has(node.id);
     if (!inSet) continue;
     if (pass.k < 0.45 && node.degree < 4 && node.id !== pass.hoverId) continue;

@@ -18,6 +18,9 @@
   .modes button { border: 0; background: transparent; font: inherit; color: #6b665e; padding: 4px 10px;
     border-radius: 6px; cursor: pointer; }
   .modes button[aria-pressed="true"] { background: #fff; color: #23211e; box-shadow: 0 1px 2px rgba(35,33,30,.12); }
+  .toggle { border: 1px solid rgba(35,33,30,.16); background: #fff; font: inherit; color: #6b665e;
+    padding: 4px 10px; border-radius: 7px; cursor: pointer; }
+  .toggle[aria-pressed="true"] { border-color: rgba(201,99,66,.6); color: #c96342; background: rgba(201,99,66,.08); }
   #meta { color: #8b857c; font-variant-numeric: tabular-nums; min-width: 180px; text-align: right; }
   #stage { flex: 1; min-height: 0; position: relative; }
   #hud { padding: 6px 16px; color: #8b857c; border-bottom: 1px solid rgba(35,33,30,.06); }
@@ -34,6 +37,7 @@
     <button data-mode="constellation" aria-pressed="false">星座</button>
     <button data-mode="array" aria-pressed="false">列阵</button>
   </div>
+  <button id="cards" class="toggle" aria-pressed="false">卡片</button>
   <span class="spacer"></span>
   <span id="meta"></span>
 </header>
@@ -67,22 +71,50 @@
     types.map((type, index) => [type, Number((0.34 + index * 0.2).toFixed(2))]),
   );
 
-  const handle = createGraph({
-    container: stage,
-    graph,
-    seed: 7,
-    constellationRings,
-    onSelect: (id) => {
-      meta.textContent = id ? `选中 ${id}` : base;
-    },
-    onFocusChange: (id) => {
-      if (!id) meta.textContent = search.value ? `命中 ${handle.matches.size}` : base;
-    },
-  });
+  const cardsButton = document.getElementById("cards");
+  let cardsOn = new URLSearchParams(location.search).has("cards");
+  let startMode = new URLSearchParams(location.search).get("mode") ?? "force";
+  let handle = null;
 
-  meta.textContent = `${base} · seed 7`;
-  // 让画布先拿到焦点：方向键、Esc 不用先点一下才生效。
-  handle.canvas.focus({ preventScroll: true });
+  /**
+   * 卡片开关要重建实例：shapes 是建立期参数，坐标也跟着装箱一起变。
+   * 重建会丢相机，这是 demo 的取舍——真宿主应该把视口存下来再回灌。
+   */
+  function mount() {
+    if (handle) handle.destroy();
+    handle = createGraph({
+      container: stage,
+      graph,
+      seed: 7,
+      mode: startMode,
+      constellationRings,
+      ...(cardsOn
+        ? { shapes: { card: true }, card: { aspect: (stage.clientWidth || 1000) / (stage.clientHeight || 700) } }
+        : {}),
+      onSelect: (id) => {
+        meta.textContent = id ? `选中 ${id}` : base;
+      },
+      onFocusChange: (id) => {
+        if (!id) meta.textContent = search.value ? `命中 ${handle.matches.size}` : base;
+      },
+    });
+    // 让画布先拿到焦点：方向键、Esc 不用先点一下才生效。
+    handle.canvas.focus({ preventScroll: true });
+    if (search.value) handle.setSearch(search.value);
+    window.__garden = handle;
+    return handle;
+  }
+
+  mount();
+  cardsButton.setAttribute("aria-pressed", String(cardsOn));
+  meta.textContent = `${base} · seed 7${cardsOn ? " · 卡片" : ""}`;
+
+  cardsButton.addEventListener("click", () => {
+    cardsOn = !cardsOn;
+    cardsButton.setAttribute("aria-pressed", String(cardsOn));
+    meta.textContent = `${base} · ${cardsOn ? "卡片" : "点图"}`;
+    mount();
+  });
 
   let query = "";
   search.addEventListener("input", () => {
@@ -109,8 +141,6 @@
       handle.setSearch(query);
     });
   }
-
-  window.__garden = handle;
 </script>
 </body>
 </html>

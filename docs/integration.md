@@ -78,6 +78,25 @@ handle.setGraph(next, { layout: cachedLayout });     // skip the layout pass
 
 If a search is active, call `setSearch` **after** `setGraph` — matches are ranked against the current scene, and the old one is about to be discarded.
 
+### Card graphs
+
+Turning dots into cards is two mount-time options:
+
+```ts
+createGraph({
+  container,
+  graph,
+  shapes: { card: true, size: { person: [240, 90] } }, // size is optional; defaults are per type
+  card: { aspect: container.clientWidth / container.clientHeight, gap: 30 },
+});
+```
+
+Three things to know before wiring it into a host:
+
+1. **Packing changes the coordinate frame.** Packed layouts leave ±0.86 to make room for the cards, so a cached layout computed without cards cannot be reused. Key your cache on "mode + card on/off".
+2. **Fit already accounts for card extents** — `layoutBounds` gets an `extra` callback internally, so the outermost cards are not clipped. If you call `layoutBounds` yourself for a minimap, pass the same `extra`.
+3. **Do not mirror the card DOM yourself.** The engine draws a readable card (rounded rect, type-coloured border and rail, truncated title). A host that needs sub-titles, icons or badges should overlay its own DOM cards positioned from `worldToScreen(handle.camera, node)`; do not re-implement hit-testing — `hitTest` already tests the rectangle, not the circle.
+
 ## 4. React
 
 ```tsx

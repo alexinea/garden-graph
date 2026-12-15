@@ -7,7 +7,7 @@
 
 export { fnv1a } from "./hash.js";
 
-export { convexHull, inflatePolygon, nearestIndex, pointInPolygon } from "./geometry.js";
+export { convexHull, inflatePolygon, nearestIndex, pointInPolygon, rectPort } from "./geometry.js";
 export type { Point } from "./geometry.js";
 
 export {
@@ -22,7 +22,7 @@ export {
   worldToScreen,
   zoomAt,
 } from "./camera.js";
-export type { Bounds, Camera, Viewport } from "./camera.js";
+export type { Bounds, BoundsPadding, Camera, Viewport } from "./camera.js";
 
 export { compareIds, neighborhood, normalizeGraph, structuralSignature } from "./graph.js";
 export type { NormalizeOptions, NormalizedEdge, NormalizedGraph, NormalizedNode } from "./graph.js";
@@ -55,6 +55,9 @@ export type { ConstellationOptions } from "./layout/constellation.js";
 
 export { ARRAY_DEFAULTS, ARRAY_HALF_EXTENT, arrayLayout } from "./layout/array.js";
 export type { ArrayLayoutOptions } from "./layout/array.js";
+
+export { CARD_PACK_DEFAULTS, cardOverlaps, cardPack } from "./layout/cardPack.js";
+export type { CardPackOptions } from "./layout/cardPack.js";
 
 export { layoutMetrics } from "./metrics.js";
 export type { LayoutMetrics } from "./metrics.js";

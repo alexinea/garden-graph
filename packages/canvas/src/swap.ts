@@ -7,7 +7,14 @@
  */
 
 import { normalizeGraph } from "@alexinea/garden-graph-core";
-import type { Layout, LooseGraph, NodeId, NormalizedGraph, ShapeOptions } from "@alexinea/garden-graph-core";
+import type {
+  CardPackOptions,
+  Layout,
+  LooseGraph,
+  NodeId,
+  NormalizedGraph,
+  ShapeOptions,
+} from "@alexinea/garden-graph-core";
 import { layoutForGraph } from "./modes.js";
 import type { GraphMode } from "./modes.js";
 import { buildScene } from "./scene.js";
@@ -21,6 +28,8 @@ export interface SwapInput {
   constellationRings?: Readonly<Record<string, number>>;
   /** 形状规则：哪些节点画成卡片、卡片多大。省略则整张图都是圆。 */
   shapes?: ShapeOptions;
+  /** 卡片装箱参数；`false` 关掉装箱（卡片会重叠，只在调试时用）。 */
+  card?: CardPackOptions | false | undefined;
   /** 换图前的焦点与选中，用来判断哪些还能留下。 */
   focusId?: NodeId | null;
   selectedId?: NodeId | null;
@@ -40,6 +49,7 @@ function planOn(graph: NormalizedGraph, input: SwapInput): SwapResult {
     layoutForGraph(graph, input.mode, {
       seed: input.seed,
       constellationRings: input.constellationRings,
+      card: input.card,
     });
   const scene = buildScene(graph, layout);
 

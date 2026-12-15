@@ -46,6 +46,8 @@ graph.fit();
 | `onFocusChange` | `(id \| null) => void` | — | Fires when the focus hull target changes. |
 | `searchText` | `(node) => string` | `node.label` | The only search seam. Concatenate aliases, pinyin, English names here. |
 | `constellationRings` | `Record<string, number>` | core `RINGS` | Type → ring radius. **Any vocabulary other than the built-in one must pass this**, or every type collapses onto the 0.7 fallback ring. |
+| `shapes` | `ShapeOptions` | none (circles) | `{ card: true }` draws every node as a card; per-node `shape: "rect"` also works. `size` overrides `DEFAULT_CARD_SIZE` per type. |
+| `card` | `CardPackOptions \| false` | on when cards exist | `gap` (30), `aspect` (1.6 — pass the viewport ratio), `areaFactor`, rounds. `false` disables packing, which **will** overlap cards. |
 
 #### `GraphHandle`
 
@@ -208,7 +210,7 @@ const layout = forceLayout(g.nodes, g.edges, {}, 7);
 
 | Export | Signature | Notes |
 | --- | --- | --- |
-| `normalizeGraph` | `(input: LooseGraph) => NormalizedGraph` | Accepts tuples or objects, `edges` or `links`; drops dangling endpoints and self-loops; fills `degree`. |
+| `normalizeGraph` | `(input: LooseGraph, options?: { shapes?: ShapeOptions }) => NormalizedGraph` | Accepts tuples or objects, `edges` or `links`; drops dangling endpoints and self-loops; fills `degree`; with `shapes`, also fills `shape`/`w`/`h`. |
 | `neighborhood` | `(graph, id) => Set<NodeId>` | The 1-hop set, node included — the hull input. |
 | `structuralSignature` | `(nodes, edges) => string` | FNV-1a over the normalized structure; detects "same graph, different input order". |
 | `compareIds` | `(a, b) => number` | Locale-stable id ordering; use it instead of `localeCompare`. |
@@ -234,6 +236,28 @@ Three layouts answer three questions. All three share the same ±0.86 normalized
 | `INDEPENDENT_RING` | `1.03` | Ring for nodes that belong to no type. |
 | `ARRAY_HALF_EXTENT` | `0.86` | Half-width of the shelf grid. |
 | `ARRAY_DEFAULTS` | — | Shelf gap, row gap, quantization step. |
+| `DEFAULT_CARD_SIZE` / `FALLBACK_CARD_SIZE` | `Record<string, {w,h}>` | Card sizes per type, ported from 《世界拼图》. Override per type with `shapes.size`. |
+| `CARD_PORT` | `{ radius: 3.2, stroke: 1.8 }` | Edge-endpoint ring on card borders, in screen px. |
+| `cardSize` / `isCardShape` / `toShapeSize` | — | Type → size, "should this node be a card", size input normalization. |
+| `cardHalfWorld` / `cardHalfDiagonal` | — | Pixel→world halves, shared by render, hit-test and packing. |
+| `rectPort` | `(center, target, hw, hh) => Point` | Where a line from a card center exits its border. |
+| `cardPack` | `(layout, nodes, options?) => Layout` | Card packing: area-derived footprint, AABB separation, no overlap. |
+| `CARD_PACK_DEFAULTS` / `cardOverlaps` | — | Packing knobs (`gap`, `aspect`, `areaFactor`, rounds) and the overlap counter used by acceptance tests. |
+
+#### Card graphs
+
+Cards are a **layer on top of any layout**, not a fourth mode: pack after force / constellation / array, then all three keep working.
+
+```ts
+createGraph({
+  container,
+  graph,
+  shapes: { card: true },                          // or per node: { id, shape: "rect" }
+  card: { aspect: container.clientWidth / container.clientHeight },
+});
+```
+
+`cardPack` exists because card size (fixed screen px, for legibility) and layout coordinates (fixed ±0.86, for fitting) are an order of magnitude apart — 196×68 cards need 15.6 world units² of footprint while ±0.86 offers 2.96. Repulsion alone cannot open that gap; see `docs/decisions.md` D11 for the arithmetic. Packed coordinates therefore deliberately **leave the ±0.86 frame**, and `fit()` computes bounds from card extents rather than centers.
 
 ### Camera
 
@@ -244,7 +268,7 @@ Three layouts answer three questions. All three share the same ±0.86 normalized
 | `panBy` | `(camera, dx, dy) => Camera` | Screen-space delta. |
 | `zoomAt` | `(camera, x, y, factor, limits?) => Camera` | Keeps the point under `(x, y)` fixed. |
 | `fitCamera` | `(bounds, viewport, padding?) => Camera` | Centers and scales to fit. |
-| `layoutBounds` | `(layout) => Bounds \| undefined` | `undefined` for an empty layout. |
+| `layoutBounds` | `(layout, extra?) => Bounds \| undefined` | `undefined` for an empty layout. Pass `extra` (half-width/height per id) so cards are not clipped by fit. |
 | `stepInertia` | `(velocity, friction?) => Point` | One frame of decay; `friction` defaults to `0.92`. |
 | `ZOOM_LIMITS` | `{ min, max }` | Hard clamps applied by `zoomAt`. |
 | `INERTIA` | `{ friction, minSpeed }` | Shared constants for hosts that own their own loop. |

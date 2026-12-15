@@ -7,6 +7,7 @@
  */
 
 import {
+  WORLD_SCALE,
   fitCamera,
   layoutBounds,
   nearestIndex,
@@ -15,7 +16,16 @@ import {
   worldToScreen,
   zoomAt,
 } from "@alexinea/garden-graph-core";
-import type { Camera, Layout, LooseGraph, NodeId, ShapeOptions, Viewport } from "@alexinea/garden-graph-core";
+import type {
+  Bounds,
+  Camera,
+  CardPackOptions,
+  Layout,
+  LooseGraph,
+  NodeId,
+  ShapeOptions,
+  Viewport,
+} from "@alexinea/garden-graph-core";
 import type { Scene } from "./scene.js";
 import { renderFrame } from "./renderer.js";
 import type { GraphTheme } from "./theme.js";
@@ -50,6 +60,11 @@ export interface CreateGraphOptions {
    * 省略时整张图都是圆点，视觉与旧版本一致。
    */
   shapes?: ShapeOptions;
+  /**
+   * 卡片装箱参数。图里有卡片节点时，装箱默认开启（不装箱卡片必然重叠）；
+   * 这里只调间隙、宽高比和轮数，传 `false` 关掉。
+   */
+  card?: CardPackOptions | false;
 }
 
 export interface SetGraphOptions {
@@ -110,6 +125,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     seed,
     constellationRings: options.constellationRings,
     shapes: options.shapes,
+    card: options.card,
   });
   let normalized = initial.graph;
   let layout = initial.layout;
@@ -139,12 +155,24 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
   let frameHandle = 0;
 
   {
-    const bounds = layoutBounds(layout);
+    const bounds = boundsOf(layout, scene);
     if (bounds) {
       const rect = container.getBoundingClientRect();
       viewport = { width: Math.max(1, rect.width), height: Math.max(1, rect.height) };
       camera = fitCamera(bounds, viewport, padding + FIT_ALLOWANCE);
     }
+  }
+
+  /**
+   * 布局的包围盒，卡片按外沿算。
+   * 只按中心算的话，装箱之后最外圈卡片会被画布裁掉——卡片不是点。
+   */
+  function boundsOf(current: Layout, currentScene: Scene): Bounds | undefined {
+    return layoutBounds(current, (id) => {
+      const node = currentScene.byId.get(id);
+      if (!node?.w || !node.h) return undefined;
+      return { hw: node.w / 2 / WORLD_SCALE, hh: node.h / 2 / WORLD_SCALE };
+    });
   }
 
   /**
@@ -204,7 +232,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
   }
 
   function fit(): void {
-    const current = layoutBounds(layout);
+    const current = boundsOf(layout, scene);
     if (!current) return;
     camera = fitCamera(current, viewport, padding + FIT_ALLOWANCE);
     schedule();
@@ -215,21 +243,40 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
+  /**
+   * 命中测试。圆节点按半径 + 容差判距离，卡片按 AABB 判——卡片宽高比接近 3:1，
+   * 用圆去套会在卡片四角留下"看起来在卡上、其实点不中"的死区。
+   * 卡片优先：一张卡盖住小圆点时，点到的是卡。
+   */
   function hitTest(point: { x: number; y: number }): NodeId | null {
-    const ids: NodeId[] = [];
-    const points: { x: number; y: number }[] = [];
+    const k = camera.scale / WORLD_SCALE;
+
+    let cardHit: NodeId | null = null;
+    let cardDepth = -Infinity;
     for (const node of scene.nodes) {
+      if (node.shape !== "rect" || !node.w || !node.h) continue;
       const screen = worldToScreen(camera, { x: node.x, y: node.y });
-      ids.push(node.id);
-      points.push(screen);
+      const hw = (node.w * k) / 2 + HIT_SLOP;
+      const hh = (node.h * k) / 2 + HIT_SLOP;
+      if (Math.abs(screen.x - point.x) > hw || Math.abs(screen.y - point.y) > hh) continue;
+      // 多张卡叠在一起时（理论上装箱后不会）取最近的。
+      const depth = Math.hypot(screen.x - point.x, screen.y - point.y);
+      if (depth > cardDepth) {
+        cardDepth = depth;
+        cardHit = node.id;
+      }
     }
+    if (cardHit) return cardHit;
+
+    const candidates = scene.nodes.filter((node) => node.shape !== "rect");
+    const points = candidates.map((node) => worldToScreen(camera, { x: node.x, y: node.y }));
     const index = nearestIndex(points, point);
     if (index < 0) return null;
-    const node = scene.nodes[index];
+    const node = candidates[index];
     if (!node) return null;
     const screen = points[index] as { x: number; y: number };
     const distance = Math.hypot(screen.x - point.x, screen.y - point.y);
-    const radius = Math.max(6, node.radius * (camera.scale / 300) + HIT_SLOP + 6);
+    const radius = Math.max(6, node.radius * k + HIT_SLOP + 6);
     return distance <= radius ? node.id : null;
   }
 
@@ -541,6 +588,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
           seed,
           constellationRings: options.constellationRings,
           shapes: options.shapes,
+          card: options.card,
           focusId,
           selectedId,
         }),
@@ -558,6 +606,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
           seed,
           constellationRings: options.constellationRings,
           shapes: options.shapes,
+          card: options.card,
           focusId,
           selectedId,
         }),

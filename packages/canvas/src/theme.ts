@@ -13,6 +13,8 @@ export interface GraphTheme {
   /** skeleton 边 */
   skeleton: string;
   accent: string;
+  /** 卡片底色。缺省用 background，但那样卡片只剩一圈边框，所以给了更亮的值。 */
+  card?: string;
   /** 节点类型色，未登记的类型回落到 fallback。 */
   types: Readonly<Record<string, string>>;
   /** 类型色缺失时的兜底颜色。 */
@@ -27,6 +29,7 @@ export const lightTheme: GraphTheme = {
   edge: "rgba(60,55,48,.26)",
   skeleton: "rgba(60,55,48,.44)",
   accent: "#c96342",
+  card: "#ffffff",
   types: { core: "#3f6fd8", render: "#2f8f66", inter: "#b8702a", eco: "#7c5bd6" },
   fallback: "#7c5bd6",
 };
@@ -39,6 +42,7 @@ export const darkTheme: GraphTheme = {
   edge: "rgba(230,225,215,.2)",
   skeleton: "rgba(230,225,215,.34)",
   accent: "#e08462",
+  card: "#1e1e21",
   types: { core: "#6f9dff", render: "#4fc394", inter: "#e5a058", eco: "#a98bf0" },
   fallback: "#a98bf0",
 };

@@ -8,7 +8,7 @@
 
 import type { Point } from "./geometry.js";
 import { WORLD_SCALE } from "./layout/force.js";
-import type { Layout } from "./types.js";
+import type { Layout, NodeId } from "./types.js";
 
 export interface Camera {
   /** 屏幕平移量，px。 */
@@ -61,17 +61,32 @@ export function zoomAt(camera: Camera, x: number, y: number, factor: number, lim
   return { x: x - anchor.x * scale, y: y - anchor.y * scale, scale };
 }
 
-/** 布局坐标的包围盒。空布局返回 undefined，调用方要自己兜底。 */
-export function layoutBounds(layout: Layout): Bounds | undefined {
+/** 节点额外占用的半宽半高（世界单位）。卡片图必须传，否则最外圈卡片会被裁掉。 */
+export interface BoundsPadding {
+  hw: number;
+  hh: number;
+}
+
+/**
+ * 布局坐标的包围盒。空布局返回 undefined，调用方要自己兜底。
+ * 传 `extra` 就把节点自身的占位算进去——卡片不是点，fit 时不能只按中心算。
+ */
+export function layoutBounds(
+  layout: Layout,
+  extra?: (id: NodeId) => BoundsPadding | undefined,
+): Bounds | undefined {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const point of Object.values(layout)) {
-    if (point[0] < minX) minX = point[0];
-    if (point[0] > maxX) maxX = point[0];
-    if (point[1] < minY) minY = point[1];
-    if (point[1] > maxY) maxY = point[1];
+  for (const [id, point] of Object.entries(layout)) {
+    const pad = extra?.(id);
+    const hw = pad?.hw ?? 0;
+    const hh = pad?.hh ?? 0;
+    if (point[0] - hw < minX) minX = point[0] - hw;
+    if (point[0] + hw > maxX) maxX = point[0] + hw;
+    if (point[1] - hh < minY) minY = point[1] - hh;
+    if (point[1] + hh > maxY) maxY = point[1] + hh;
   }
   if (!Number.isFinite(minX)) return undefined;
   return { minX, minY, maxX, maxY };

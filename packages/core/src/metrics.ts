@@ -1,4 +1,4 @@
-import type { NormalizedGraph } from "./graph.js";
+import type { NormalizedGraph, NormalizedNode } from "./graph.js";
 import { WORLD_SCALE, radiusPx } from "./layout/force.js";
 import type { Layout, NodeId } from "./types.js";
 
@@ -45,6 +45,36 @@ function properIntersect(p1: Point, p2: Point, p3: Point, p4: Point): boolean {
 }
 
 const round2 = (value: number): number => Number(value.toFixed(2));
+
+/** 卡片在 px 口径下的半边。圆节点返回 null。 */
+function halfPx(node: NormalizedNode): { hw: number; hh: number } | null {
+  if (node.shape !== "rect" || !node.w || !node.h) return null;
+  return { hw: node.w / 2, hh: node.h / 2 };
+}
+
+/**
+ * 一对节点是否重叠。按形状分派：卡片用 AABB，圆用圆心距，混合用「圆心到矩形最近点」。
+ * 一直按圆算会在卡片图上系统性低估重叠——卡片宽高比接近 3:1，圆判定几乎总说"没叠"。
+ */
+function overlapOf(a: NormalizedNode, pa: Point, b: NormalizedNode, pb: Point): boolean {
+  const ha = halfPx(a);
+  const hb = halfPx(b);
+
+  if (ha && hb) {
+    return Math.abs(pb.x - pa.x) < ha.hw + hb.hw && Math.abs(pb.y - pa.y) < ha.hh + hb.hh;
+  }
+
+  if (ha || hb) {
+    const rect = ha ? { at: pa, half: ha } : { at: pb, half: hb as { hw: number; hh: number } };
+    const circle = ha ? pb : pa;
+    const radius = radiusPx(ha ? b : a);
+    const dx = Math.max(0, Math.abs(circle.x - rect.at.x) - rect.half.hw);
+    const dy = Math.max(0, Math.abs(circle.y - rect.at.y) - rect.half.hh);
+    return Math.sqrt(dx * dx + dy * dy) < radius;
+  }
+
+  return Math.sqrt((pb.x - pa.x) ** 2 + (pb.y - pa.y) ** 2) < radiusPx(a) + radiusPx(b);
+}
 
 /**
  * 布局体检。scale 默认 300px/世界单位，与《世界拼图》的验收口径一致：
@@ -97,8 +127,7 @@ export function layoutMetrics(
     for (let j = i + 1; j < placed.length; j += 1) {
       const b = placed[j] as (typeof placed)[number];
       const pb = points.get(b.id) as Point;
-      const distance = Math.sqrt((pb.x - pa.x) ** 2 + (pb.y - pa.y) ** 2);
-      if (distance < radiusPx(a) + radiusPx(b)) overlaps += 1;
+      if (overlapOf(a, pa, b, pb)) overlaps += 1;
     }
   }
 
