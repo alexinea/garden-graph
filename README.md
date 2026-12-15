@@ -29,7 +29,7 @@ graph.setGraph(nextGraph);   // swap the data, keep the camera
 graph.fit();
 ```
 
-Full reference: **[docs/api.md](docs/api.md)** · embedding recipes (bundler, plain ESM, Obsidian, React, Vue, core-only): **[docs/integration.md](docs/integration.md)**.
+Full reference: **[docs/api.md](docs/api.md)** · embedding recipes (bundler, plain ESM, Obsidian, React, Vue, core-only): **[docs/integration.md](docs/integration.md)** · what the Obsidian view does that this library does not yet: **[docs/port-backlog.md](docs/port-backlog.md)**.
 
 ## Packages
 

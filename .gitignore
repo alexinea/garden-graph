@@ -10,3 +10,5 @@ sample/bindings/*-demo.js
 .DS_Store
 Thumbs.db
 *.log
+# pnpm pack 产物：给外部试验仓做 file: 依赖用，不进仓库
+*.tgz

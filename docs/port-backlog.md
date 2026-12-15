@@ -1,0 +1,42 @@
+# 回移清单：Obsidian 视图里多出来的能力
+
+> 判断依据：`D:\Development\alexinea\garden-graph-obsidian`（《世界拼图》的 garden-graph 试验副本）
+> 现状：garden-graph 0.1.0 + M5 绑定；试验视图跑在同一份真实数据（105 节点 / 150 边）上
+
+## 为什么会有这份清单
+
+《世界拼图》的图谱视图比 garden-graph 早，也做得更细。重构的方向不是让插件退回
+garden-graph 的能力，而是把插件里已经验证过的能力**回移**到 garden-graph，
+再让插件变成一层薄适配。所以先列清楚"差什么"，再决定顺序。
+
+## 清单
+
+| # | 能力 | 现在的实现位置 | 回移形态 | 优先级 |
+| --- | --- | --- | --- | --- |
+| 1 | 卡片图谱：每类节点一套卡片尺寸（`person 196×68` / `event 212×80` / `keyword 184×58` / `organization 200×68`）、端口圆环画在卡片边框线上、DOM 卡片层与 canvas 双视图切换 | 插件 `main.ts`：`CARD_SIZE`、`cardHalf()`、`rectPort()`、`rebuildCards()`、`createCardEl()`、`syncCards()` | 引擎侧新增"第二层"：矩形节点 + 端口几何 + 矩形命中；DOM 卡片层由宿主渲染，引擎只给屏幕坐标 | **P0**（用户明确要求） |
+| 2 | 小地图（视口矩形 + 全图缩略） | `buildMinimap()` / `updateMinimap()` | 引擎可选模块：独立 canvas，读同一份 scene 与 camera | P1 |
+| 3 | 头像气泡（人物/组织头像，按类型扩散动画） | `resolveGraphAvatar()`、`avatarFor()`、`bubbleStart` | 引擎开 overlay 钩子：`drawOverlay(ctx, frame)`，头像由宿主解码与缓存 | P1 |
+| 4 | 悬停卡片（DOM 浮层，含简介、头衔、关系数） | `src/ui/hover-tip.ts` | 不进引擎；引擎只需 `onHover(id, screenPoint)` 回调 | P1 |
+| 5 | 拖拽节点带出邻域、双击钉住 | `setupPointer()` | 引擎内：指针拖动改变固定位，双击解除 | P1 |
+| 6 | 进场动画（1.15s 从中心展开）、`simAlpha` 收敛 | `advanceAnimation()` | 引擎内：`intro` 与 `simAlpha` 两个时序量进 renderer | P2 |
+| 7 | 力学四参数滑杆实时调参 | `forceInputs` + `forceConfig()` | 引擎暴露 `setOptions(ForceOptions)` + 重排 | P2 |
+| 8 | 类型/国家过滤 chip、深度 1–3 下钻 | `isTypeVisible()`、`relatedGraphNodes()` | 引擎内：子图视图（`setFilter` + 深度邻域） | P2 |
+| 9 | 焦点环可视化、键盘可达性、无障碍标签 | **两边都没有** | 横切需求，跟 P1 一起做 | P2 |
+
+## 已知的数值分叉（不影响回移，但要记住）
+
+同一份数据、同一算法，两条实现的坐标**不会逐点一致**，因为：
+
+1. 半径公式不同——插件 `3.4 + √degree×2.1`（上限 20），引擎 `4.6 + √degree×2.6`（无上限）；
+   半径进入模拟（`r = radius/300`），碰撞项直接改变几何；
+2. 累加顺序不同——引擎把节点按 id 排序、弹簧按端点对排序（为了跨语言可复现），
+   插件跟随 payload 顺序；浮点加法不满足结合律，760 tick 会把末位差放大成不同极小值。
+
+验收口径因此是**分布带**而不是单 seed：真实数据 seed 1–7，引擎交叉数 855–1106（中位 983），
+插件 1299–1470（中位 1350）。回移时若改半径策略，这条基线要重测。
+
+## 顺序建议
+
+先做 #1（卡片图谱）：它是宿主独有的核心差异，而且一旦引擎能表达"矩形节点"，
+#2 小地图、#3 头像、#4 悬停卡片都只是"在同一个坐标上多画一样东西"，
+后面几项会顺很多。反过来先做 #6/#7 这类时序与参数，回移完成后仍看不到收益。
