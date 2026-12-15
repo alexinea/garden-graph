@@ -7,7 +7,7 @@
  */
 
 import { normalizeGraph } from "@alexinea/garden-graph-core";
-import type { Layout, LooseGraph, NodeId, NormalizedGraph } from "@alexinea/garden-graph-core";
+import type { Layout, LooseGraph, NodeId, NormalizedGraph, ShapeOptions } from "@alexinea/garden-graph-core";
 import { layoutForGraph } from "./modes.js";
 import type { GraphMode } from "./modes.js";
 import { buildScene } from "./scene.js";
@@ -19,6 +19,8 @@ export interface SwapInput {
   mode: GraphMode;
   seed?: number;
   constellationRings?: Readonly<Record<string, number>>;
+  /** 形状规则：哪些节点画成卡片、卡片多大。省略则整张图都是圆。 */
+  shapes?: ShapeOptions;
   /** 换图前的焦点与选中，用来判断哪些还能留下。 */
   focusId?: NodeId | null;
   selectedId?: NodeId | null;
@@ -52,7 +54,7 @@ function planOn(graph: NormalizedGraph, input: SwapInput): SwapResult {
 
 /** 换一张图的计算结果。`graph` 是宽松输入，形状不对也能进来。 */
 export function planSwap(graph: LooseGraph, input: SwapInput): SwapResult {
-  return planOn(normalizeGraph(graph), input);
+  return planOn(normalizeGraph(graph, input.shapes ? { shapes: input.shapes } : {}), input);
 }
 
 /**

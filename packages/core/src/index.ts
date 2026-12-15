@@ -25,7 +25,19 @@ export {
 export type { Bounds, Camera, Viewport } from "./camera.js";
 
 export { compareIds, neighborhood, normalizeGraph, structuralSignature } from "./graph.js";
-export type { NormalizedEdge, NormalizedGraph, NormalizedNode } from "./graph.js";
+export type { NormalizeOptions, NormalizedEdge, NormalizedGraph, NormalizedNode } from "./graph.js";
+
+export {
+  CARD_PORT,
+  DEFAULT_CARD_SIZE,
+  FALLBACK_CARD_SIZE,
+  cardHalfDiagonal,
+  cardHalfWorld,
+  cardSize,
+  isCardShape,
+  toShapeSize,
+} from "./shapes.js";
+export type { ShapeOptions, SizeInput } from "./shapes.js";
 
 export {
   FORCE_DEFAULTS,
@@ -57,4 +69,6 @@ export type {
   LooseEdge,
   LooseGraph,
   NodeId,
+  NodeShape,
+  ShapeSize,
 } from "./types.js";

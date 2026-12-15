@@ -7,6 +7,15 @@ export type NodeId = string;
 /** skeleton 常画；attachment 随缩放淡出，弹簧也更软。 */
 export type EdgeKind = "skeleton" | "attachment";
 
+/** 节点形状。缺省 `circle`——不写形状的图与旧版本渲染完全一致。 */
+export type NodeShape = "circle" | "rect";
+
+/** 卡片尺寸，屏幕像素。与 radiusPx 同口径。 */
+export interface ShapeSize {
+  w: number;
+  h: number;
+}
+
 export interface GraphNode {
   id: NodeId;
   /** 用于着色与分组的自由类型，如 "person" | "event" | "keyword"。 */
@@ -17,6 +26,14 @@ export interface GraphNode {
   /** 归一化布局坐标，由布局算法回填。 */
   x?: number;
   y?: number;
+  /**
+   * 画成圆形还是矩形卡片。缺省按 `ShapeOptions.card` 判定，都没有就是圆。
+   * 形状决定节点的占位，所以它进图数据而不是渲染参数。
+   */
+  shape?: NodeShape;
+  /** 卡片宽高（屏幕像素）。由 normalizeGraph 按类型尺寸表回填，宿主不必手写。 */
+  w?: number;
+  h?: number;
   /** 宿主自定义载荷，core 不解释其内容。 */
   data?: Record<string, unknown>;
 }

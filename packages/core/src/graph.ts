@@ -1,5 +1,14 @@
 import { fnv1a } from "./hash.js";
+import { cardSize, isCardShape } from "./shapes.js";
+import type { ShapeOptions } from "./shapes.js";
 import type { EdgeKind, GraphNode, LooseEdge, LooseEdgeInput, LooseGraph, NodeId } from "./types.js";
+
+export interface NormalizeOptions {
+  /**
+   * 形状解析规则。省略时整张图都是圆——不传这个参数，输出与旧版本逐字段一致。
+   */
+  shapes?: ShapeOptions;
+}
 
 export interface NormalizedEdge {
   source: NodeId;
@@ -45,14 +54,24 @@ export function compareIds(a: NodeId, b: NodeId): number {
   return a < b ? -1 : 1;
 }
 
-export function normalizeGraph(input: LooseGraph): NormalizedGraph {
+export function normalizeGraph(input: LooseGraph, options: NormalizeOptions = {}): NormalizedGraph {
   const nodes: NormalizedNode[] = [];
   const byId = new Map<NodeId, NormalizedNode>();
+  const shapes = options.shapes;
 
   for (const node of input.nodes) {
     const id = String(node.id);
     if (byId.has(id)) continue;
     const normalized: NormalizedNode = { ...node, id, degree: 0 };
+    // 只有真的要画卡片时才写 shape/w/h：圆节点保持原样，
+    // 这样默认路径的归一化结果与引入形状之前逐字段相同。
+    // 节点自己写了 `shape: "rect"` 也算数，不需要额外传 options。
+    if (isCardShape(node, shapes ?? {})) {
+      const size = cardSize(node.type, shapes ?? {});
+      normalized.shape = "rect";
+      normalized.w = size.w;
+      normalized.h = size.h;
+    }
     byId.set(id, normalized);
     nodes.push(normalized);
   }

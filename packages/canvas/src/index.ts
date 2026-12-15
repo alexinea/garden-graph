@@ -30,8 +30,17 @@ export { GRID_STEP, LABEL_FONT, darkTheme, defaultTheme, lightTheme, themeFor } 
 export type { GraphTheme } from "./theme.js";
 
 // 保留给 wiring 测试与宿主的透传。绑定包只依赖 canvas 这一个包，
-// 所以图数据与布局的类型也必须从这里出得去。
-export { fnv1a } from "@alexinea/garden-graph-core";
+// 所以图数据、布局与形状的类型也必须从这里出得去。
+export {
+  CARD_PORT,
+  DEFAULT_CARD_SIZE,
+  FALLBACK_CARD_SIZE,
+  cardHalfDiagonal,
+  cardHalfWorld,
+  cardSize,
+  isCardShape,
+  fnv1a,
+} from "@alexinea/garden-graph-core";
 export type {
   GraphData,
   GraphEdge,
@@ -39,4 +48,7 @@ export type {
   Layout,
   LooseGraph,
   NodeId,
+  NodeShape,
+  ShapeOptions,
+  ShapeSize,
 } from "@alexinea/garden-graph-core";

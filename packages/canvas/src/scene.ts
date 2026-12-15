@@ -4,7 +4,7 @@
  */
 
 import { radiusPx } from "@alexinea/garden-graph-core";
-import type { EdgeKind, Layout, NodeId, NormalizedGraph } from "@alexinea/garden-graph-core";
+import type { EdgeKind, Layout, NodeId, NodeShape, NormalizedGraph } from "@alexinea/garden-graph-core";
 
 export interface SceneNode {
   id: NodeId;
@@ -14,8 +14,13 @@ export interface SceneNode {
   type?: string;
   label?: string;
   degree: number;
-  /** 屏幕半径（px），已按度算好，不再随缩放二次计算。 */
+  /** 屏幕半径（px），已按度算好，不再随缩放二次计算。圆节点的视觉半径。 */
   radius: number;
+  /** 形状。缺省圆——老宿主的场景对象里没有这两个字段。 */
+  shape?: NodeShape;
+  /** 卡片宽高（屏幕 px 口径），仅 rect 有值。 */
+  w?: number;
+  h?: number;
 }
 
 export interface SceneEdge {
@@ -46,6 +51,9 @@ export function buildScene(graph: NormalizedGraph, layout: Layout): Scene {
       label: node.label ?? node.id,
       degree: node.degree,
       radius: radiusPx(node),
+      ...(node.shape === "rect" && node.w && node.h
+        ? { shape: node.shape, w: node.w, h: node.h }
+        : {}),
     };
     nodes.push(item);
     byId.set(item.id, item);

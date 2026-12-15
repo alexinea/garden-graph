@@ -15,7 +15,7 @@ import {
   worldToScreen,
   zoomAt,
 } from "@alexinea/garden-graph-core";
-import type { Camera, Layout, LooseGraph, NodeId, Viewport } from "@alexinea/garden-graph-core";
+import type { Camera, Layout, LooseGraph, NodeId, ShapeOptions, Viewport } from "@alexinea/garden-graph-core";
 import type { Scene } from "./scene.js";
 import { renderFrame } from "./renderer.js";
 import type { GraphTheme } from "./theme.js";
@@ -44,6 +44,12 @@ export interface CreateGraphOptions {
    * 别的词汇表必须自己传，否则所有类型都会落到兜底环 0.7 上，挤成一根项链。
    */
   constellationRings?: Readonly<Record<string, number>>;
+  /**
+   * 形状规则。`{ card: true }` 把整张图画成卡片，尺寸默认取 core 的
+   * DEFAULT_CARD_SIZE（按 type 查），宿主可以用 `size` 按类型覆盖。
+   * 省略时整张图都是圆点，视觉与旧版本一致。
+   */
+  shapes?: ShapeOptions;
 }
 
 export interface SetGraphOptions {
@@ -103,6 +109,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     layout: options.layout,
     seed,
     constellationRings: options.constellationRings,
+    shapes: options.shapes,
   });
   let normalized = initial.graph;
   let layout = initial.layout;
@@ -533,6 +540,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
           mode,
           seed,
           constellationRings: options.constellationRings,
+          shapes: options.shapes,
           focusId,
           selectedId,
         }),
@@ -549,6 +557,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
           layout: setOptions?.layout,
           seed,
           constellationRings: options.constellationRings,
+          shapes: options.shapes,
           focusId,
           selectedId,
         }),
