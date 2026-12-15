@@ -59,12 +59,43 @@ graph.fit();
 | `focusId` | `NodeId \| null` | Node whose 1-hop hull is drawn. |
 | `render()` | `void` | Force a repaint. Needed after you mutate the theme object in place. |
 | `fit()` | `void` | Reframe all nodes using `padding`. |
+| `setGraph(graph, options?)` | `void` | Swap the data under a live view. Camera, focus and selection survive; ids that no longer exist are cleared. See [setGraph](#setgraph-and-setgraphoptions). |
 | `setHover(id)` | `void` | `null` clears. Cheap; safe on every `pointermove`. |
 | `setFocus(id)` | `void` | `null` clears the hull and un-dims the rest. |
 | `setSearch(q)` | `ReadonlySet<NodeId>` | Returns and stores matches; ranks exact → prefix → contains. Empty string clears. |
 | `setMode(mode)` | `void` | Recomputes the layout and refits. |
 | `focusNext(delta)` | `NodeId \| null` | Walks the match list, or reading order when there is no search. |
 | `destroy()` | `void` | Detaches listeners, drops the canvas, releases resize observers. Call it in `onunload`. |
+
+#### `setGraph` and `SetGraphOptions`
+
+`createGraph` takes the graph once; `setGraph` re-points a mounted view at new data. This is the difference between "a graph viewer" and "a graph you keep looking at while it changes".
+
+```ts
+handle.setGraph(nextGraph);                // camera stays where the user put it
+handle.setGraph(nextGraph, { refit: true }); // reframe to fit
+handle.setGraph(nextGraph, { layout });      // reuse a layout you already computed
+```
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `layout` | `Layout` | recomputed | Pass a cached layout to skip the layout pass. `mode` is still recorded, so a later `setMode` recomputes. |
+| `refit` | `boolean` | `false` | Reframe the camera. Default `false` because the user is looking at the view while the data changes; a jump loses their place. An empty-to-populated swap refits on its own. |
+
+What survives a swap: camera, inertia, focus, selection, active search highlights (filtered to ids that still exist). What does not: nothing else — a node that disappeared takes its selection with it, and `onSelect(null)` fires.
+
+Order matters if you also search: call `setGraph` first, then `setSearch`. Searching against the old scene returns ids that are about to vanish.
+
+### Swap and sync helpers
+
+Same computation the handle uses, exposed for hosts that manage their own painted surface — a native widget, a worker, or a test.
+
+| Export | Notes |
+| --- | --- |
+| `layoutForGraph(graph, mode, options?)` | The single dispatch behind mount, `setMode` and `setGraph`. Pass `seed` and `constellationRings` here. |
+| `planSwap(graph, input)` | Pure: normalize → lay out → build scene → keep focus/selection that still exist. Returns `{ graph, layout, scene, focusId, selectedId }`. |
+| `planSwapOn(graph, input)` | Same, but takes an already-normalized graph, so switching layout doesn't re-normalize. |
+| `createSync(initial?, options?)` | Turns a props diff into `setGraph` / `setMode` / `setSearch` in that order. Shared by the React and Vue bindings so the two cannot drift. |
 
 ### Interaction helpers
 
@@ -101,6 +132,64 @@ import { lightTheme, darkTheme, themeFor } from "@alexinea/garden-graph";
 | `themeFor("light" \| "dark")` | Convenience selector. |
 | `LABEL_FONT` | `11px -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif` |
 | `GRID_STEP` | `28` — dot-grid spacing in screen pixels. |
+
+---
+
+## `@alexinea/garden-graph-react`
+
+Peer dependency `react >= 18`. The binding owns nothing but the lifecycle: create on mount, forward diffs, destroy on unmount. Camera, inertia, selection and hover stay inside the handle.
+
+```tsx
+import { GardenGraph } from "@alexinea/garden-graph-react";
+
+<GardenGraph graph={graph} mode={mode} search={query} seed={7} />
+```
+
+### `useGardenGraph(container, graph, options?)`
+
+Returns `RefObject<GraphHandle | null>`. `null` only before mount and after unmount.
+
+- **Mount-only options:** `theme`, `padding`, `seed`, `searchText`, `constellationRings`. Changing them later does not rebuild the engine — a rebuild would drop the camera and the selection.
+- **Live options:** `graph`, `mode`, `search`. These go through `createSync`, so `setGraph` runs before `setSearch`.
+- **Callbacks** (`onSelect`, `onFocusChange`) are read through a ref, so passing an inline arrow function every render does not remount.
+- Safe under `StrictMode`: `destroy()` is idempotent, and the second mount re-creates rather than reusing a dead handle.
+
+### `<GardenGraph />`
+
+| Prop | Type | Notes |
+| --- | --- | --- |
+| `graph` | `LooseGraph` | Required. |
+| `mode` | `GraphMode` | Default `"force"`. |
+| `search` | `string` | Default `""`; empty clears the highlight. |
+| `className` / `style` | — | The wrapper div defaults to `100% × 100%`. **The parent must have a height**, or the resize observer measures 0. |
+| `onReady` | `(handle) => void` | Fires once with the handle, for toolbar buttons. |
+
+## `@alexinea/garden-graph-vue`
+
+Peer dependency `vue >= 3.4`. Same semantics as the React binding; only the mount timing (`onMounted`) and unwrapping differ.
+
+```vue
+<script setup lang="ts">
+import { ref } from "vue";
+import { GardenGraph } from "@alexinea/garden-graph-vue";
+const graph = ref(loadGraph());
+const mode = ref<"force" | "constellation" | "array">("force");
+</script>
+
+<template>
+  <div style="height: 520px">
+    <GardenGraph :graph="graph" :mode="mode" :seed="7" />
+  </div>
+</template>
+```
+
+### `useGardenGraph(container, source, options?)`
+
+Returns `Readonly<Ref<GraphHandle | null>>`. `source` accepts plain values, refs, or getters — `{ graph: () => props.graph }` is the usual form inside a component. Must be called in `setup`: it waits for `onMounted` to have a real element.
+
+### `<GardenGraph />`
+
+Props `graph`, `mode`, `search`, `theme`, `seed`, `padding`, `onSelect`, `onFocusChange`, `onReady`; unknown attributes fall through to the wrapper div.
 
 ---
 

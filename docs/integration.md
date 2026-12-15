@@ -64,7 +64,62 @@ const handle = createGraph({
 
 `constellationRings` is the one field that silently degrades. Omit it with a non-default vocabulary and every type falls back to the single 0.7 ring, producing one crowded necklace instead of concentric rings.
 
-## 4. Draw it yourself (core only)
+### Swapping data in a mounted view
+
+`createGraph` takes the graph once. `setGraph` re-points a live view:
+
+```ts
+handle.setGraph(toLooseGraph(reindexed));            // camera and selection survive
+handle.setGraph(next, { refit: true });              // reframe instead
+handle.setGraph(next, { layout: cachedLayout });     // skip the layout pass
+```
+
+`refit` defaults to `false` on purpose: the user is looking at the view while the vault changes underneath, and a camera jump is worse than an imperfect frame. Only an empty-to-populated swap refits on its own.
+
+If a search is active, call `setSearch` **after** `setGraph` — matches are ranked against the current scene, and the old one is about to be discarded.
+
+## 4. React
+
+```tsx
+import { GardenGraph, useGardenGraph } from "@alexinea/garden-graph-react";
+
+// component form
+<GardenGraph graph={graph} mode={mode} search={query} seed={7} />
+
+// hook form, when you need the handle for a toolbar
+const hostRef = useRef<HTMLDivElement>(null);
+const handle = useGardenGraph(hostRef, graph, { seed: 7, mode });
+return <div ref={hostRef} style={{ height: 520 }} />;
+```
+
+Two things bite people:
+
+- **The parent needs a height.** The wrapper defaults to `100% × 100%`; inside a zero-height flex item the resize observer measures nothing.
+- **Mount-only options.** `theme`, `padding`, `seed`, `searchText`, `constellationRings` are read once. Everything that changes at runtime — `graph`, `mode`, `search` — goes through the diff, which is why an inline `onSelect` arrow does not cause a remount.
+
+## 5. Vue
+
+```vue
+<script setup lang="ts">
+import { ref } from "vue";
+import { GardenGraph } from "@alexinea/garden-graph-vue";
+
+const graph = ref(loadGraph());
+const mode = ref<"force" | "constellation" | "array">("force");
+</script>
+
+<template>
+  <div style="height: 520px">
+    <GardenGraph :graph="graph" :mode="mode" :seed="7" @select="onSelect" />
+  </div>
+</template>
+```
+
+`useGardenGraph(container, source, options?)` is the composable form. `source` takes plain values, refs or getters — inside a component `{ graph: () => props.graph }` keeps it reactive without extra wiring. It must be called in `setup`; it waits for `onMounted` to have a real element.
+
+Both demos live in `sample/bindings/` and are built with `pnpm demos`; `pnpm serve` then serves them at `/sample/bindings/react.html` and `/sample/bindings/vue.html`. Append `?auto=1` and the page runs a scripted swap-and-remode sequence, writes the result into the status line, and sets `document.title` to `PASS` — that is how the screenshots in this repo were taken.
+
+## 6. Draw it yourself (core only)
 
 If you are painting to WebGL, SVG, or a native canvas from another language, take `core` and skip the renderer:
 

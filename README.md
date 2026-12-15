@@ -4,13 +4,15 @@
 
 A framework-agnostic Canvas 2D graph engine for knowledge gardens: deterministic force layout, always-on labels with collision culling, two-level hover boundaries, and an inertial camera.
 
-> Status: **0.1.0**. Layouts are pinned by fixtures; the M3 interaction set is complete. `0.x` follows semver-for-prerelease — minor bumps may change behaviour, patch bumps never do. Layout coordinates are part of the contract.
+> Status: **0.1.0**. Layouts are pinned by fixtures; the M3 interaction set is complete and the React / Vue bindings have landed (M5). `0.x` follows semver-for-prerelease — minor bumps may change behaviour, patch bumps never do. Layout coordinates are part of the contract.
 
 ## Install
 
 ```bash
 npm i @alexinea/garden-graph              # renderer + DOM controller (pulls core in)
 npm i @alexinea/garden-graph-core         # layouts only, if you paint yourself
+npm i @alexinea/garden-graph-react        # React binding
+npm i @alexinea/garden-graph-vue          # Vue binding
 ```
 
 ```ts
@@ -23,19 +25,20 @@ const graph = createGraph({
 });
 
 graph.setMode("array");
+graph.setGraph(nextGraph);   // swap the data, keep the camera
 graph.fit();
 ```
 
-Full reference: **[docs/api.md](docs/api.md)** · embedding recipes (bundler, plain ESM, Obsidian, core-only): **[docs/integration.md](docs/integration.md)**.
+Full reference: **[docs/api.md](docs/api.md)** · embedding recipes (bundler, plain ESM, Obsidian, React, Vue, core-only): **[docs/integration.md](docs/integration.md)**.
 
 ## Packages
 
 | Package | Role | Status |
 | --- | --- | --- |
 | `@alexinea/garden-graph-core` | Model, layouts (force / constellation / array), normalization, metrics, signatures, camera, geometry. Zero DOM. | 0.1.0 |
-| `@alexinea/garden-graph` | Canvas 2D renderer + DOM controller (`createGraph()`). | 0.1.0 |
-| `@alexinea/garden-graph-react` | React binding. | planned (M5) |
-| `@alexinea/garden-graph-vue` | Vue binding. | planned (M5) |
+| `@alexinea/garden-graph` | Canvas 2D renderer + DOM controller (`createGraph()`), including `setGraph()` for live data. | 0.1.0 |
+| `@alexinea/garden-graph-react` | React binding: `useGardenGraph()` + `<GardenGraph />`. | 0.1.0 |
+| `@alexinea/garden-graph-vue` | Vue binding: `useGardenGraph()` + `<GardenGraph />`. | 0.1.0 |
 
 ## Interaction (M3)
 
@@ -113,6 +116,8 @@ Two samples, deliberately different in kind.
 pnpm build
 node tools/serve.mjs        # http://localhost:4173/sample/live.html
 ```
+
+**`sample/bindings/` — the two framework bindings.** `react.html` and `vue.html` are bundled from `react-demo.tsx` / `vue-demo.ts` by `pnpm demos`; each drives the same fixture through the binding, with mode buttons, search and a subset/restore swap. Append `?auto=1` and the page runs the sequence itself, asserting the node count after every step and setting `document.title` to `PASS` — that is how the screenshots were taken. The React one renders inside `StrictMode` on purpose, so the double-mount path is exercised every time.
 
 **`sample/index.html` — the visual baseline.** A 972-line self-contained prototype: no build step, no dependencies, no network. Double-click it or open it in any browser.
 
