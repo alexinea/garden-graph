@@ -3,6 +3,24 @@
   "version": "0.1.0",
   "description": "Canvas 2D graph renderer and DOM controller for garden-graph.",
   "license": "MIT",
+  "author": "Alexinea",
+  "homepage": "https://github.com/alexinea/garden-graph#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alexinea/garden-graph.git",
+    "directory": "packages/canvas"
+  },
+  "bugs": {
+    "url": "https://github.com/alexinea/garden-graph/issues"
+  },
+  "keywords": [
+    "graph",
+    "canvas",
+    "knowledge-graph",
+    "force-directed",
+    "obsidian",
+    "visualization"
+  ],
   "type": "module",
   "sideEffects": false,
   "files": [

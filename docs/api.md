@@ -1,0 +1,188 @@
+# API reference
+
+Two packages, one dependency direction: `canvas` depends on `core`, never the other way round.
+
+```bash
+npm i @alexinea/garden-graph                # renderer + controller (pulls core in)
+npm i @alexinea/garden-graph-core           # layouts only, if you draw yourself
+```
+
+Everything below is exported from the package root; there are no deep imports.
+
+---
+
+## `@alexinea/garden-graph`
+
+### `createGraph(options): GraphHandle`
+
+Mounts a canvas into `options.container`, computes a layout, and wires pointer + keyboard input. It draws no chrome — toolbars, search boxes and mode switches belong to the host, which talks to the handle.
+
+```ts
+import { createGraph } from "@alexinea/garden-graph";
+
+const graph = createGraph({
+  container: document.querySelector("#graph")!,
+  graph: { nodes, edges },
+  seed: 7,
+  onSelect: (id) => console.log("selected", id),
+});
+
+graph.setMode("array");
+graph.fit();
+```
+
+#### `CreateGraphOptions`
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `container` | `HTMLElement` | — | Required. The canvas fills it and follows resize. |
+| `graph` | `LooseGraph` | — | Required. Raw nodes/edges; normalization and dedup happen inside. |
+| `layout` | `Layout` | computed | Pre-existing coordinates (e.g. a host cache). Skipped on first paint; switching mode still recomputes. |
+| `mode` | `GraphMode` | `"force"` | `"force" \| "constellation" \| "array"`. |
+| `seed` | `number` | `1` | Seeds the force layout. Same seed + same graph = same coordinates. |
+| `theme` | `GraphTheme` | `defaultTheme` | See [theme](#theme). |
+| `padding` | `number` | `56` | Screen-space inset used by `fit()`. |
+| `onSelect` | `(id \| null) => void` | — | Fires on click and on keyboard focus changes. |
+| `onFocusChange` | `(id \| null) => void` | — | Fires when the focus hull target changes. |
+| `searchText` | `(node) => string` | `node.label` | The only search seam. Concatenate aliases, pinyin, English names here. |
+| `constellationRings` | `Record<string, number>` | core `RINGS` | Type → ring radius. **Any vocabulary other than the built-in one must pass this**, or every type collapses onto the 0.7 fallback ring. |
+
+#### `GraphHandle`
+
+| Member | Type | Notes |
+| --- | --- | --- |
+| `canvas` | `HTMLCanvasElement` | Owned by the handle; do not reparent. |
+| `scene` | `Scene` | Built from graph + layout; radii, degree and active flags are resolved here. |
+| `camera` | `Camera` | Read-only snapshot; mutate through the methods below. |
+| `mode` | `GraphMode` | Current layout mode. |
+| `matches` | `ReadonlySet<NodeId>` | Current search result, ranked. |
+| `focusId` | `NodeId \| null` | Node whose 1-hop hull is drawn. |
+| `render()` | `void` | Force a repaint. Needed after you mutate the theme object in place. |
+| `fit()` | `void` | Reframe all nodes using `padding`. |
+| `setHover(id)` | `void` | `null` clears. Cheap; safe on every `pointermove`. |
+| `setFocus(id)` | `void` | `null` clears the hull and un-dims the rest. |
+| `setSearch(q)` | `ReadonlySet<NodeId>` | Returns and stores matches; ranks exact → prefix → contains. Empty string clears. |
+| `setMode(mode)` | `void` | Recomputes the layout and refits. |
+| `focusNext(delta)` | `NodeId \| null` | Walks the match list, or reading order when there is no search. |
+| `destroy()` | `void` | Detaches listeners, drops the canvas, releases resize observers. Call it in `onunload`. |
+
+### Interaction helpers
+
+Exported for hosts that drive their own canvas or need the same ranking rules.
+
+| Function | Signature | Notes |
+| --- | --- | --- |
+| `matchNodes` | `(nodes, query, options?) => NodeId[]` | Ranking: exact, prefix, contains. Case- and width-insensitive. |
+| `readingOrder` | `(nodes) => NodeId[]` | Row by row, left to right — the order arrow keys walk. |
+| `nextId` | `(ids, current, delta) => NodeId \| null` | Clamped wrap-around. |
+| `midpoint` / `spanOf` | `(pair) => ScreenPoint \| number` | Two-finger helpers. |
+| `pinchBetween` | `(prev, next) => PinchStep \| null` | Returns `null` below `PINCH_LIMITS.minSpan`; feeds pan + zoom in one step. |
+| `velocityFromSamples` | `(samples) => Point` | `{x, y, t}` samples → px/s, used for inertia. |
+
+### Scene and rendering
+
+| Export | Notes |
+| --- | --- |
+| `buildScene(graph, layout)` | Resolves radius, degree, angle and visibility per node. |
+| `activeSet(scene, hoverId?, focusId?)` | `null` when nothing is dimmed, otherwise the set that stays lit. |
+| `renderFrame(ctx, scene, camera, viewport, options?)` | One full paint. `Canvas2D` is the minimal 2D context surface it needs. |
+| `zoomFactor(camera)` | `camera.scale` clamped to the visible band; radii and label sizes scale by it. |
+
+### Theme
+
+```ts
+import { lightTheme, darkTheme, themeFor } from "@alexinea/garden-graph";
+```
+
+| Export | Notes |
+| --- | --- |
+| `lightTheme` / `darkTheme` | Complete palettes; do not mutate — clone and patch instead. |
+| `defaultTheme` | Alias of `lightTheme`. |
+| `themeFor("light" \| "dark")` | Convenience selector. |
+| `LABEL_FONT` | `11px -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif` |
+| `GRID_STEP` | `28` — dot-grid spacing in screen pixels. |
+
+---
+
+## `@alexinea/garden-graph-core`
+
+Pure math: no DOM, no host SDK. Safe in workers and on the server.
+
+### Graph
+
+```ts
+import { normalizeGraph, forceLayout, layoutMetrics } from "@alexinea/garden-graph-core";
+
+const g = normalizeGraph({ nodes, edges });   // dedup, degree, stable order
+const layout = forceLayout(g.nodes, g.edges, {}, 7);
+```
+
+| Export | Signature | Notes |
+| --- | --- | --- |
+| `normalizeGraph` | `(input: LooseGraph) => NormalizedGraph` | Accepts tuples or objects, `edges` or `links`; drops dangling endpoints and self-loops; fills `degree`. |
+| `neighborhood` | `(graph, id) => Set<NodeId>` | The 1-hop set, node included — the hull input. |
+| `structuralSignature` | `(nodes, edges) => string` | FNV-1a over the normalized structure; detects "same graph, different input order". |
+| `compareIds` | `(a, b) => number` | Locale-stable id ordering; use it instead of `localeCompare`. |
+| `fnv1a` | `(input: string) => string` | 8-hex-digit hash. |
+
+### Layouts
+
+Three layouts answer three questions. All three share the same ±0.86 normalized frame, so `fit()` works identically on each.
+
+| Export | Signature | Notes |
+| --- | --- | --- |
+| `forceLayout` | `(nodes, edges, options?, seed?) => Layout` | Relationship structure. Deterministic for a given seed; 760-tick budget. |
+| `assignLayout` | `(nodes, options?) => Layout` | Constellation: type → ring, closed form, no iteration. |
+| `arrayLayout` | `(nodes, options?) => Layout` | Shelves grouped by type, ordered by degree, quantized. |
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `WORLD_SCALE` | `300` | World units per normalized unit. |
+| `FORCE_DEFAULTS` / `FORCE_LIMITS` | — | Repulsion, spring, damping and their clamps. |
+| `FORCE_TICK_BUDGET` | — | Exact tick count — the reason force is gate-checked by band, not pointwise. |
+| `radiusPx` / `radiusWorld` | `(node) => number` | Node radius from degree, in screen and world units. |
+| `RINGS` / `TYPE_ORDER` | — | Built-in 《世界拼图》 vocabulary (`event`/`organization`/`person`/`keyword`). |
+| `INDEPENDENT_RING` | `1.03` | Ring for nodes that belong to no type. |
+| `ARRAY_HALF_EXTENT` | `0.86` | Half-width of the shelf grid. |
+| `ARRAY_DEFAULTS` | — | Shelf gap, row gap, quantization step. |
+
+### Camera
+
+| Export | Signature | Notes |
+| --- | --- | --- |
+| `IDENTITY_CAMERA` | `Camera` | `{ x: 0, y: 0, scale: 1 }` |
+| `worldToScreen` / `screenToWorld` | `(camera, …) => Point` | Inverses of each other. |
+| `panBy` | `(camera, dx, dy) => Camera` | Screen-space delta. |
+| `zoomAt` | `(camera, x, y, factor, limits?) => Camera` | Keeps the point under `(x, y)` fixed. |
+| `fitCamera` | `(bounds, viewport, padding?) => Camera` | Centers and scales to fit. |
+| `layoutBounds` | `(layout) => Bounds \| undefined` | `undefined` for an empty layout. |
+| `stepInertia` | `(velocity, friction?) => Point` | One frame of decay; `friction` defaults to `0.92`. |
+| `ZOOM_LIMITS` | `{ min, max }` | Hard clamps applied by `zoomAt`. |
+| `INERTIA` | `{ friction, minSpeed }` | Shared constants for hosts that own their own loop. |
+
+### Geometry and metrics
+
+| Export | Signature | Notes |
+| --- | --- | --- |
+| `convexHull` | `(points) => Point[]` | Monotone chain, counter-clockwise. |
+| `inflatePolygon` | `(points, pad) => Point[]` | Miter-offset outline for the hull stroke. |
+| `pointInPolygon` | `(point, polygon) => boolean` | Ray casting. |
+| `nearestIndex` | `(points, target, maxDistance?) => number` | `-1` when nothing is within range. |
+| `layoutMetrics` | `(graph, layout, scale?) => LayoutMetrics` | Crossings, average/max/relative edge length, spread, overlaps — the gate vocabulary. |
+
+### Types
+
+```ts
+type NodeId = string;
+type LayoutPoint = readonly [x: number, y: number];
+type Layout = Readonly<Record<NodeId, LayoutPoint>>;
+type EdgeKind = "skeleton" | "attachment";   // attachment edges render by confidence
+```
+
+`LooseGraph` is the loose input shape (`nodes`/`edges`, tuples allowed, `links` accepted as an alias). `GraphData` is the strict shape the canvas expects. Both are structural — no classes to construct.
+
+---
+
+## Compatibility
+
+`0.x` follows semver-for-prerelease: minor bumps may change behaviour, patch bumps never do. Layout coordinates are part of the contract — `fixtures/` pins them, and `tests/` fails if they move.

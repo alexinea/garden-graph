@@ -3,6 +3,24 @@
   "version": "0.1.0",
   "description": "Framework-agnostic model, layout and simulation core for garden-graph.",
   "license": "MIT",
+  "author": "Alexinea",
+  "homepage": "https://github.com/alexinea/garden-graph#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alexinea/garden-graph.git",
+    "directory": "packages/core"
+  },
+  "bugs": {
+    "url": "https://github.com/alexinea/garden-graph/issues"
+  },
+  "keywords": [
+    "graph",
+    "knowledge-graph",
+    "force-directed",
+    "layout",
+    "obsidian",
+    "visualization"
+  ],
   "type": "module",
   "sideEffects": false,
   "files": [

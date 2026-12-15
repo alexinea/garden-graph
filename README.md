@@ -2,16 +2,38 @@
 
 A framework-agnostic Canvas 2D graph engine for knowledge gardens: deterministic force layout, always-on labels with collision culling, two-level hover boundaries, and an inertial camera.
 
-> Status: **pre-alpha (M3)**. Layouts are pinned by fixtures; the interaction layer is feature-complete for the v0.1 checklist. The public API can still move — pin a commit if you build on it.
+> Status: **0.1.0**. Layouts are pinned by fixtures; the M3 interaction set is complete. `0.x` follows semver-for-prerelease — minor bumps may change behaviour, patch bumps never do. Layout coordinates are part of the contract.
+
+## Install
+
+```bash
+npm i @alexinea/garden-graph              # renderer + DOM controller (pulls core in)
+npm i @alexinea/garden-graph-core         # layouts only, if you paint yourself
+```
+
+```ts
+import { createGraph } from "@alexinea/garden-graph";
+
+const graph = createGraph({
+  container: document.querySelector("#graph")!,
+  graph: { nodes, edges },
+  seed: 7,
+});
+
+graph.setMode("array");
+graph.fit();
+```
+
+Full reference: **[docs/api.md](docs/api.md)** · embedding recipes (bundler, plain ESM, Obsidian, core-only): **[docs/integration.md](docs/integration.md)**.
 
 ## Packages
 
 | Package | Role | Status |
 | --- | --- | --- |
-| `@alexinea/garden-graph-core` | Model, layouts (force / constellation / array), normalization, metrics, signatures, camera, geometry. Zero DOM. | done |
-| `@alexinea/garden-graph` | Canvas 2D renderer + DOM controller (`createGraph()`). | M3: pan/zoom/hover/focus/search/modes/keyboard |
-| `@alexinea/garden-graph-react` | React binding. | planned |
-| `@alexinea/garden-graph-vue` | Vue binding. | planned |
+| `@alexinea/garden-graph-core` | Model, layouts (force / constellation / array), normalization, metrics, signatures, camera, geometry. Zero DOM. | 0.1.0 |
+| `@alexinea/garden-graph` | Canvas 2D renderer + DOM controller (`createGraph()`). | 0.1.0 |
+| `@alexinea/garden-graph-react` | React binding. | planned (M5) |
+| `@alexinea/garden-graph-vue` | Vue binding. | planned (M5) |
 
 ## Interaction (M3)
 
@@ -81,24 +103,22 @@ Requires Node 20+ and pnpm 11+.
 
 ## Demo
 
-`sample/index.html` is a self-contained visual prototype: no build step, no dependencies, no network. Double-click it or open it in any browser.
+Two samples, deliberately different in kind.
 
-- 41 nodes / 71 edges from a fictional knowledge garden (layout algorithms, rendering, interaction, ecosystem).
-- Seeded force layout, array layout, hover neighbourhood hull, click to focus, wheel zoom, inertial pan, `/` to search, `Esc` to clear.
-- Drop your own `graph.json` onto the page to render it instead. `nodes` may be `[id, label, type]` tuples or `{ id, label, type }` objects; edges accept `edges` or `links`.
-
-It is the reference for the target look and feel, not the library itself — the shipped implementation lives in `packages/`. Treat it as the visual baseline for E1 checks in `docs/assessment-and-plan.md`.
-
-### Live preview (the real code)
-
-`sample/live.html` loads `packages/canvas/dist/index.js` as an ES module — no bundler, always the latest build:
+**`sample/live.html` — the current implementation.** 116 lines that import `packages/canvas/dist/index.js` as an ES module and drive it through `createGraph()`. Everything the library does is here: three layout modes, search, keyboard focus, inertial pan, `Esc`, pinch.
 
 ```bash
 pnpm build
 node tools/serve.mjs        # http://localhost:4173/sample/live.html
 ```
 
-The server is a ~50 line zero-dependency static server (`tools/serve.mjs`). Reload after `pnpm build` to see changes. The page renders the fixture graph through `createGraph()` with the full M3 interaction set: search box, three mode switches, inertial pan, keyboard focus and `Esc` to clear.
+**`sample/index.html` — the visual baseline.** A 972-line self-contained prototype: no build step, no dependencies, no network. Double-click it or open it in any browser.
+
+- 41 nodes / 71 edges from a fictional knowledge garden (layout algorithms, rendering, interaction, ecosystem).
+- Seeded force layout, array layout, hover neighbourhood hull, click to focus, wheel zoom, inertial pan, `/` to search, `Esc` to clear.
+- Drop your own `graph.json` onto the page to render it instead. `nodes` may be `[id, label, type]` tuples or `{ id, label, type }` objects; edges accept `edges` or `links`.
+
+It is the reference for the **target look and feel**, not the library itself — the shipped implementation lives in `packages/`, and this file is frozen at its M2 state on purpose. It has no constellation mode, no pinch and no arrow-key navigation; bringing it up to M3 would mean copying the library back into a single HTML file, which is exactly the duplication the split was meant to end. Treat it as the visual baseline for E1 checks in `docs/assessment-and-plan.md`; use `live.html` for behaviour.
 
 One caveat worth knowing: the constellation layout's ring radii are vocabulary-dependent. The built-in `RINGS` table is the 《世界拼图》 vocabulary (`event / organization / person / keyword`); any other vocabulary must pass `constellationRings`, otherwise every type falls back to the single 0.7 ring and the result looks like one crowded necklace. `sample/live.html` derives the rings from the fixture's own types.
 
