@@ -1,5 +1,7 @@
 # garden-graph
 
+[![CI](https://github.com/alexinea/garden-graph/actions/workflows/ci.yml/badge.svg)](https://github.com/alexinea/garden-graph/actions/workflows/ci.yml)
+
 A framework-agnostic Canvas 2D graph engine for knowledge gardens: deterministic force layout, always-on labels with collision culling, two-level hover boundaries, and an inertial camera.
 
 > Status: **0.1.0**. Layouts are pinned by fixtures; the M3 interaction set is complete. `0.x` follows semver-for-prerelease — minor bumps may change behaviour, patch bumps never do. Layout coordinates are part of the contract.
