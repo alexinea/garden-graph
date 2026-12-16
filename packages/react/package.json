@@ -1,6 +1,6 @@
 {
   "name": "@alexinea/garden-graph-react",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "React binding for garden-graph: a hook and a component over the imperative handle.",
   "license": "MIT",
   "author": "Alexinea",

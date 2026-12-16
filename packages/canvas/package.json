@@ -1,6 +1,6 @@
 {
   "name": "@alexinea/garden-graph",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Canvas 2D graph renderer and DOM controller for garden-graph.",
   "license": "MIT",
   "author": "Alexinea",
