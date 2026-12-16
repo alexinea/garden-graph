@@ -1,5 +1,11 @@
 # @alexinea/garden-graph
 
+## 0.2.2
+
+### Patch Changes
+
+- Require `@alexinea/garden-graph-core` `^0.2.0`. 0.2.1 asked for `^0.1.0`, but 0.1.0 predates the card exports (`rectPort`, `scaleForCardWidth`, `cardPack`, the shape table), so installing 0.2.1 pulled a core that `dist/scene.js` cannot import. 0.2.0 is deprecated for the workspace-protocol range; 0.2.1 is deprecated for this one. No code changed.
+
 ## 0.2.1
 
 ### Patch Changes
