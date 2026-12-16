@@ -54,6 +54,8 @@ export interface RenderOptions {
   focusId?: NodeId | null;
   /** 搜索结果，命中的节点画一圈强调色。 */
   matches?: ReadonlySet<NodeId>;
+  /** 被钉住的节点：右上角画一颗强调色小圆点（卡片挂在卡外右上角），表示它不跟重排走。 */
+  pinned?: ReadonlySet<NodeId>;
   /** 0→1 的入场进度，用于节点放大与连线淡入。 */
   intro?: number;
   grid?: boolean;
@@ -104,6 +106,7 @@ export function renderFrame(
     hoverId: options.hoverId ?? null,
     focusId: options.focusId ?? null,
     matches: options.matches,
+    pinned: options.pinned,
   });
 
   ctx.globalAlpha = 1;
@@ -244,6 +247,7 @@ interface NodePass {
   hoverId: NodeId | null;
   focusId: NodeId | null;
   matches?: ReadonlySet<NodeId>;
+  pinned?: ReadonlySet<NodeId>;
 }
 
 function drawNodes(
@@ -276,10 +280,11 @@ function drawNodes(
     const inSet = !pass.active || pass.active.has(node.id);
     const isHit = node.id === pass.hoverId || node.id === pass.focusId;
     const isMatch = pass.matches?.has(node.id) ?? false;
+    const isPinned = pass.pinned?.has(node.id) ?? false;
     const alpha = (inSet ? 1 : 0.12) * (0.35 + 0.65 * pass.intro);
 
     if (isCard) {
-      drawCard(ctx, node, point, pass.k, theme, alpha, isHit, isMatch);
+      drawCard(ctx, node, point, pass.k, theme, alpha, isHit, isMatch, isPinned);
       continue;
     }
 
@@ -314,7 +319,33 @@ function drawNodes(
       ctx.lineWidth = 1.8;
       ctx.stroke();
     }
+
+    if (isPinned) {
+      drawPinMark(ctx, point.x + radius * 0.78 + 4, point.y - radius * 0.78 - 4, theme, theme.background, alpha);
+    }
   }
+}
+
+/** 钉住标记的半径：外圈是底色光晕，内圈是强调色实心点。任何缩放下都是同一颗。 */
+const PIN_MARK = { radius: 3.2, halo: 1.6 } as const;
+
+function drawPinMark(
+  ctx: Canvas2D,
+  x: number,
+  y: number,
+  theme: GraphTheme,
+  halo: string,
+  alpha: number,
+): void {
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.arc(x, y, PIN_MARK.radius + PIN_MARK.halo, 0, Math.PI * 2);
+  ctx.fillStyle = halo;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y, PIN_MARK.radius, 0, Math.PI * 2);
+  ctx.fillStyle = theme.accent;
+  ctx.fill();
 }
 
 /**
@@ -331,6 +362,7 @@ function drawCard(
   alpha: number,
   isHit: boolean,
   isMatch: boolean,
+  isPinned: boolean,
 ): void {
   const w = (node.w as number) * k;
   const h = (node.h as number) * k;
@@ -386,6 +418,10 @@ function drawCard(
     ctx.strokeStyle = theme.accent;
     ctx.lineWidth = 1.8;
     ctx.stroke();
+  }
+
+  if (isPinned) {
+    drawPinMark(ctx, point.x + hw + 3, point.y - hh - 3, theme, theme.card ?? theme.background, alpha);
   }
 }
 

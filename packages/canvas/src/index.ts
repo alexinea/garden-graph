@@ -20,6 +20,9 @@ export type { SyncController, SyncOptions, SyncProps, SyncResult, SyncTarget } f
 export { matchNodes, midpoint, nextId, pinchBetween, readingOrder, spanOf, velocityFromSamples } from "./interaction.js";
 export type { MatchOptions, PinchPair, PinchStep, ScreenPoint } from "./interaction.js";
 
+export { applyPins, quantizePin, readPins, snapshotPins } from "./pins.js";
+export type { PinnedPositions } from "./pins.js";
+
 export { activeSet, buildScene } from "./scene.js";
 export type { Scene, SceneEdge, SceneNode } from "./scene.js";
 

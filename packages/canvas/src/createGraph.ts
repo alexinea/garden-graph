@@ -15,6 +15,7 @@ import {
   nearestIndex,
   panBy,
   scaleForCardWidth,
+  screenToWorld,
   stepInertia,
   worldToScreen,
   zoomAt,
@@ -30,6 +31,9 @@ import type {
   Viewport,
 } from "@alexinea/garden-graph-core";
 import type { Scene } from "./scene.js";
+import { buildScene } from "./scene.js";
+import { applyPins, quantizePin, readPins, snapshotPins } from "./pins.js";
+import type { PinnedPositions } from "./pins.js";
 import { renderFrame } from "./renderer.js";
 import type { GraphTheme } from "./theme.js";
 import { defaultTheme } from "./theme.js";
@@ -75,6 +79,16 @@ export interface CreateGraphOptions {
    * 显式调用 `fit({ readable: false })`（如宿主的「适配」按钮）时仍按真实范围铺满。
    */
   readableCardWidth?: number;
+  /**
+   * 初始钉住表：id → 世界坐标（同 Layout 的坐标口径）。宿主把上次存档的钉住读回来用，
+   * 坐标会量化到 4 位小数，布局里不存在的 id 直接丢掉。
+   */
+  pins?: PinnedPositions;
+  /**
+   * 用户拖动、双击、或调用 pin/unpin 改变了钉住表时通知宿主（纯数据快照，可 JSON 化）；
+   * `setPins` 是宿主自己下发的，不回调。
+   */
+  onPinsChange?: (pins: PinnedPositions) => void;
 }
 
 export interface FitOptions {
@@ -102,6 +116,17 @@ export interface GraphHandle {
   readonly mode: GraphMode;
   readonly matches: ReadonlySet<NodeId>;
   readonly focusId: NodeId | null;
+  /** 当前被钉住的节点 id。钉住的节点在重排（切模式、换形状、换图）里保持自己的位置。 */
+  readonly pinned: ReadonlySet<NodeId>;
+  /**
+   * 把节点钉在 `at`（世界坐标）；不传就钉在它当前的位置。
+   * 节点不在图里时返回 false。会触发 `onPinsChange`。
+   */
+  pin(id: NodeId, at?: { x: number; y: number }): boolean;
+  /** 解除钉住，节点回到布局给它的位置。返回之前是否真的钉着。会触发 `onPinsChange`。 */
+  unpin(id: NodeId): boolean;
+  /** 整表替换钉住表（例如异步读档后恢复）；不存在的 id 丢掉，不触发 `onPinsChange`。 */
+  setPins(pins: PinnedPositions): void;
   render(): void;
   /**
    * 适配视口。默认严格 fit（整张图铺满）；
@@ -172,8 +197,14 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     card: options.card,
   });
   let normalized = initial.graph;
-  let layout = initial.layout;
-  let scene = initial.scene;
+  /** 规划器给出的布局，不含钉住——重排时以它为准，钉住是每次叠上去的。 */
+  let baseLayout = initial.layout;
+  /** 钉住表：用户拖过、双击过或宿主显式钉住的节点。 */
+  const pins = readPins(options.pins);
+  for (const id of [...pins.keys()]) if (!initial.scene.byId.has(id)) pins.delete(id);
+  let layout = applyPins(baseLayout, pins);
+  let scene = pins.size > 0 ? buildScene(normalized, layout) : initial.scene;
+  let pinnedSet: ReadonlySet<NodeId> = new Set(pins.keys());
 
   const canvas = document.createElement("canvas");
   canvas.style.display = "block";
@@ -220,15 +251,61 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
   }
 
   /**
+   * 把钉住表落到布局、场景与对外的只读集合上。
+   * 场景整份重算（105 个节点约零点几毫秒），连线的端口与端点随之跟着节点走——
+   * 只挪节点坐标不重算场景的话，卡片端口会留在旧边框上。
+   */
+  function refreshPins(): void {
+    layout = applyPins(baseLayout, pins);
+    scene = buildScene(normalized, layout);
+    pinnedSet = new Set(pins.keys());
+  }
+
+  function emitPins(): void {
+    options.onPinsChange?.(snapshotPins(pins));
+  }
+
+  /** 把节点钉到世界坐标 x/y；非有限数拒收。返回是否写入成功。 */
+  function setPinAt(id: NodeId, x: number, y: number): boolean {
+    if (!scene.byId.has(id)) return false;
+    const point = quantizePin(x, y);
+    if (!point) return false;
+    pins.set(id, point);
+    refreshPins();
+    return true;
+  }
+
+  /** 双击节点：已钉住就解除（回到布局位置），没钉住就钉在当前位置。 */
+  function togglePin(id: NodeId): void {
+    if (pins.has(id)) {
+      pins.delete(id);
+      refreshPins();
+      emitPins();
+      schedule();
+      return;
+    }
+    const point = layout[id];
+    if (!point) return;
+    pins.set(id, point);
+    refreshPins();
+    emitPins();
+    schedule();
+  }
+
+  /**
    * 把一次换图/换布局的计算结果落到闭包状态上。
    *
    * 焦点与选中的存亡由 `planSwap` 判定（节点还在就留），这里只负责在变化时通知宿主——
    * 不通知的话，宿主侧的高亮面板会指着一个已经消失的节点。
+   * 钉住也在这一步重新叠上去：消失的节点把钉住一起带走，留着的节点保持钉住坐标。
    */
   function applyPlanned(planned: ReturnType<typeof planSwap>, notify: boolean): void {
     normalized = planned.graph;
-    layout = planned.layout;
-    scene = planned.scene;
+    baseLayout = planned.layout;
+    for (const id of [...pins.keys()]) if (!planned.scene.byId.has(id)) pins.delete(id);
+    layout = applyPins(baseLayout, pins);
+    scene = pins.size > 0 ? buildScene(normalized, layout) : planned.scene;
+    pinnedSet = new Set(pins.keys());
 
     if (hoverId && !scene.byId.has(hoverId)) hoverId = null;
 
@@ -263,6 +340,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       hoverId,
       focusId,
       matches,
+      pinned: pinnedSet,
       arrayMode: mode === "array",
     });
   }
@@ -323,7 +401,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     draw();
   }
 
-  function pointOf(event: PointerEvent | WheelEvent): { x: number; y: number } {
+  function pointOf(event: MouseEvent | PointerEvent | WheelEvent): { x: number; y: number } {
     const rect = canvas.getBoundingClientRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
@@ -422,6 +500,21 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
   let last = { x: 0, y: 0 };
   let samples: { x: number; y: number }[] = [];
 
+  /**
+   * 节点拖拽：按在主键命中的节点上。位移越过 CLICK_SLOP 才算真的开始拖——
+   * 没越过的仍是点击，不能因为手抖把一个节点钉在原处。
+   * dx/dy 是按下时指针世界坐标到节点中心的世界偏移，拖动期间保持不变，节点才不会跳一下。
+   */
+  let nodeDrag: { id: NodeId; dx: number; dy: number; moved: number; active: boolean } | null = null;
+
+  /** 收尾一次节点拖拽：已经挪动过就把位置通知宿主落盘；没挪动的留给 pointerup 当点击处理。 */
+  function finishNodeDrag(): void {
+    if (!nodeDrag) return;
+    const wasActive = nodeDrag.active;
+    nodeDrag = null;
+    if (wasActive) emitPins();
+  }
+
   /** 按下的指针（触点/鼠标），多指手势要靠它算两指状态。 */
   const pointers = new Map<number, { x: number; y: number }>();
   /** 非空表示当前处于双指缩放中；值是上一帧的两指状态。 */
@@ -451,11 +544,27 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     const pair = pinchPair();
     if (pair) {
       // 第二根手指落下：从平移切成捏合，别再把单指位移当成拖拽。
+      finishNodeDrag();
       dragging = false;
       moved = 0;
       pinch = pair;
       canvas.style.cursor = "grabbing";
       return;
+    }
+
+    // 主键按在节点上：这一下拖的是节点，不是画布。右键留给宿主的菜单。
+    if ((event.button ?? 0) === 0) {
+      const hit = hitTest(point);
+      const node = hit ? scene.byId.get(hit) : undefined;
+      if (hit && node) {
+        const world = screenToWorld(camera, point.x, point.y);
+        nodeDrag = { id: hit, dx: node.x - world.x, dy: node.y - world.y, moved: 0, active: false };
+        dragging = false;
+        moved = 0;
+        last = point;
+        samples = [point];
+        return;
+      }
     }
 
     dragging = true;
@@ -484,6 +593,27 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       }
     }
 
+    if (nodeDrag) {
+      const dx = point.x - last.x;
+      const dy = point.y - last.y;
+      nodeDrag.moved += Math.abs(dx) + Math.abs(dy);
+      last = point;
+      if (!nodeDrag.active && nodeDrag.moved > CLICK_SLOP) {
+        nodeDrag.active = true;
+        canvas.style.cursor = "grabbing";
+      }
+      if (nodeDrag.active) {
+        // 指针挪到哪，节点中心就在哪（保持按下时的抓取偏移），相机不动。
+        const world = screenToWorld(camera, point.x, point.y);
+        if (setPinAt(nodeDrag.id, world.x + nodeDrag.dx, world.y + nodeDrag.dy)) {
+          // 正在拖的节点算作悬停目标：邻域高亮、凸包都跟着它走。
+          if (hoverId !== nodeDrag.id) hoverId = nodeDrag.id;
+          schedule();
+        }
+      }
+      return;
+    }
+
     if (dragging) {
       const dx = point.x - last.x;
       const dy = point.y - last.y;
@@ -509,6 +639,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
 
     if (pinch || pointers.size > 0) {
+      finishNodeDrag();
       pinch = null;
       const pair = pinchPair();
       if (pair) {
@@ -528,6 +659,24 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
         }
       }
       canvas.style.cursor = "grab";
+      return;
+    }
+
+    if (nodeDrag) {
+      const drag = nodeDrag;
+      nodeDrag = null;
+      if (drag.active) {
+        // 位置在 pointermove 里已经写进钉住表了；松手只负责通知宿主，不再判点击。
+        emitPins();
+        hoverId = drag.id;
+        canvas.style.cursor = "pointer";
+        schedule();
+      } else {
+        // 按在节点上但没拖动：与点在节点上同义，选中并聚焦。
+        selectedId = drag.id;
+        setFocus(drag.id);
+        options.onSelect?.(drag.id);
+      }
       return;
     }
 
@@ -611,6 +760,16 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     return target;
   }
 
+  /** 双击节点：钉住 / 解除（togglePin）；双击空白：适配视口（旧行为）。 */
+  function onDblClick(event: MouseEvent): void {
+    const hit = hitTest(pointOf(event));
+    if (hit) {
+      togglePin(hit);
+      return;
+    }
+    fit();
+  }
+
   // ---- 事件装配 ----
 
   const observer = new ResizeObserver(() => {
@@ -625,7 +784,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
   canvas.addEventListener("pointercancel", onPointerUp);
   canvas.addEventListener("wheel", onWheel, { passive: false });
   canvas.addEventListener("keydown", onKeyDown);
-  canvas.addEventListener("dblclick", () => fit());
+  canvas.addEventListener("dblclick", onDblClick);
 
   resize();
   draw();
@@ -646,6 +805,36 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     },
     get focusId() {
       return focusId;
+    },
+    get pinned() {
+      return pinnedSet;
+    },
+    pin(id: NodeId, at?: { x: number; y: number }): boolean {
+      if (!scene.byId.has(id)) return false;
+      let target = at;
+      if (!target) {
+        const point = layout[id];
+        if (!point) return false;
+        target = { x: point[0], y: point[1] };
+      }
+      if (!setPinAt(id, target.x, target.y)) return false;
+      schedule();
+      emitPins();
+      return true;
+    },
+    unpin(id: NodeId): boolean {
+      if (!pins.has(id)) return false;
+      pins.delete(id);
+      refreshPins();
+      schedule();
+      emitPins();
+      return true;
+    },
+    setPins(next: PinnedPositions) {
+      pins.clear();
+      for (const [id, point] of readPins(next)) if (scene.byId.has(id)) pins.set(id, point);
+      refreshPins();
+      schedule();
     },
     render: schedule,
     fit,
@@ -725,6 +914,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       canvas.removeEventListener("pointercancel", onPointerUp);
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("keydown", onKeyDown);
+      canvas.removeEventListener("dblclick", onDblClick);
       canvas.remove();
     },
   };

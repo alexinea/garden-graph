@@ -1,0 +1,234 @@
+/**
+ * 拖拽 / 钉住的真浏览器烟测：headless Chrome 里打开 sample/live.html，
+ * 用 CDP 发真实的鼠标事件把一个节点拖走，再双击把它解除。
+ *
+ * 依赖 Node 22 自带的 `fetch` 与 `WebSocket`，不引第三方包。
+ * 前置：`pnpm build && node tools/serve.mjs`。
+ *
+ *   node tools/interaction-smoke.mjs [baseUrl]
+ */
+
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+const BASE = process.argv[2] ?? "http://127.0.0.1:4173";
+const PORT = 9334;
+
+const problems = [];
+const check = (ok, label) => {
+  if (ok) console.log(`  PASS ${label}`);
+  else {
+    console.log(`  FAIL ${label}`);
+    problems.push(label);
+  }
+};
+
+function launchChrome() {
+  const profile = mkdtempSync(join(tmpdir(), "gg-drag-smoke-"));
+  const child = spawn(
+    CHROME,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--hide-scrollbars",
+      "--window-size=1200,860",
+      `--remote-debugging-port=${PORT}`,
+      `--user-data-dir=${profile}`,
+      "about:blank",
+    ],
+    { stdio: "ignore" },
+  );
+  return { child, profile };
+}
+
+async function pageSocket() {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      const list = await fetch(`http://127.0.0.1:${PORT}/json/list`).then((r) => r.json());
+      const page = list.find((item) => item.type === "page");
+      if (page?.webSocketDebuggerUrl) return page.webSocketDebuggerUrl;
+    } catch {
+      // 还没起来，继续等。
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error("chrome 调试端口没起来");
+}
+
+class Cdp {
+  #ws;
+  #id = 0;
+  #pending = new Map();
+
+  static async connect(url) {
+    const client = new Cdp();
+    client.#ws = new WebSocket(url);
+    await new Promise((resolve, reject) => {
+      client.#ws.addEventListener("open", resolve, { once: true });
+      client.#ws.addEventListener("error", reject, { once: true });
+    });
+    client.#ws.addEventListener("message", (event) => {
+      const message = JSON.parse(event.data);
+      const entry = client.#pending.get(message.id);
+      if (!entry) return;
+      client.#pending.delete(message.id);
+      if (message.error) entry.reject(new Error(message.error.message));
+      else entry.resolve(message.result);
+    });
+    return client;
+  }
+
+  send(method, params = {}) {
+    const id = ++this.#id;
+    this.#ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => this.#pending.set(id, { resolve, reject }));
+  }
+
+  async eval(expression) {
+    const result = await this.send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
+    return result.result.value;
+  }
+
+  close() {
+    this.#ws.close();
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function mouse(cdp, type, x, y, clickCount = 1) {
+  await cdp.send("Input.dispatchMouseEvent", {
+    type,
+    x,
+    y,
+    button: "left",
+    buttons: type === "mouseReleased" ? 0 : 1,
+    clickCount,
+  });
+}
+
+/** 节点中心在页面坐标里的位置（画布有页眉，所以加 rect 偏移）。 */
+function nodeScreen(cdp, id) {
+  return cdp.eval(`(() => {
+    const g = globalThis.__garden;
+    const r = g.canvas.getBoundingClientRect();
+    const n = g.scene.byId.get(${JSON.stringify(id)});
+    return { x: r.left + g.camera.x + n.x * g.camera.scale, y: r.top + g.camera.y + n.y * g.camera.scale };
+  })()`);
+}
+
+function nodeWorld(cdp, id) {
+  return cdp.eval(`(() => {
+    const n = globalThis.__garden.scene.byId.get(${JSON.stringify(id)});
+    return { x: n.x, y: n.y };
+  })()`);
+}
+
+const { child, profile } = launchChrome();
+let cdp;
+try {
+  cdp = await Cdp.connect(await pageSocket());
+  await cdp.send("Page.enable");
+  await cdp.send("Runtime.enable");
+  await cdp.send("Page.navigate", { url: `${BASE}/sample/live.html` });
+
+  let ready = false;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    await sleep(200);
+    if (await cdp.eval("Boolean(globalThis.__garden && globalThis.__garden.scene.nodes.length)")) {
+      ready = true;
+      break;
+    }
+  }
+  if (!ready) throw new Error("live.html 里的引擎没就绪");
+  await sleep(500);
+
+  const id = await cdp.eval(
+    "globalThis.__garden.scene.nodes.slice().sort((a, b) => b.degree - a.degree)[0].id",
+  );
+  console.log(`\n拖拽与钉住（真浏览器，节点 ${id}）`);
+
+  const before = await nodeWorld(cdp, id);
+  const cameraBefore = await cdp.eval("({ ...globalThis.__garden.camera })");
+  const start = await nodeScreen(cdp, id);
+
+  await mouse(cdp, "mouseMoved", start.x, start.y);
+  await mouse(cdp, "mousePressed", start.x, start.y);
+  await mouse(cdp, "mouseMoved", start.x + 30, start.y + 20);
+  await mouse(cdp, "mouseMoved", start.x + 60, start.y + 40);
+  await mouse(cdp, "mouseReleased", start.x + 60, start.y + 40);
+  await sleep(400);
+
+  const dragged = await nodeWorld(cdp, id);
+  const cameraAfter = await cdp.eval("({ ...globalThis.__garden.camera })");
+  const scale = cameraBefore.scale;
+  check(await cdp.eval(`globalThis.__garden.pinned.has(${JSON.stringify(id)})`), "拖动后节点被钉住");
+  check(
+    Math.abs(dragged.x - before.x - 60 / scale) < 0.01 && Math.abs(dragged.y - before.y - 40 / scale) < 0.01,
+    `节点落在指针放下的位置（Δworld ${(dragged.x - before.x).toFixed(4)}, ${(dragged.y - before.y).toFixed(4)}）`,
+  );
+  check(
+    Math.abs(cameraAfter.x - cameraBefore.x) < 1e-6 &&
+      Math.abs(cameraAfter.y - cameraBefore.y) < 1e-6 &&
+      Math.abs(cameraAfter.scale - cameraBefore.scale) < 1e-9,
+    "拖节点时相机不动",
+  );
+  check(
+    (await cdp.eval("document.getElementById('meta').textContent")).includes("已钉住 1"),
+    "状态栏显示已钉住 1",
+  );
+
+  // 切到列阵：钉住的节点留在原地，其余节点重排。
+  await cdp.eval(`document.querySelectorAll('button').forEach((b) => {
+    if (b.textContent.trim() === '列阵') b.click();
+  }); true`);
+  await sleep(500);
+  const afterMode = await nodeWorld(cdp, id);
+  check(
+    Math.abs(afterMode.x - dragged.x) < 1e-4 && Math.abs(afterMode.y - dragged.y) < 1e-4,
+    "切到列阵后钉住坐标不变",
+  );
+
+  // 双击节点：解除钉住，回到布局坐标。
+  const target = await nodeScreen(cdp, id);
+  await mouse(cdp, "mouseMoved", target.x, target.y);
+  await mouse(cdp, "mousePressed", target.x, target.y, 1);
+  await mouse(cdp, "mouseReleased", target.x, target.y, 1);
+  await mouse(cdp, "mousePressed", target.x, target.y, 2);
+  await mouse(cdp, "mouseReleased", target.x, target.y, 2);
+  await sleep(400);
+
+  check((await cdp.eval("globalThis.__garden.pinned.size")) === 0, "双击解除钉住");
+  const released = await nodeWorld(cdp, id);
+  check(
+    Math.abs(released.x - dragged.x) > 0.01 || Math.abs(released.y - dragged.y) > 0.01,
+    "解除后节点回到布局位置",
+  );
+} finally {
+  cdp?.close();
+  child.kill();
+  if (existsSync(profile)) {
+    try {
+      rmSync(profile, { recursive: true, force: true });
+    } catch {
+      // Chrome 可能还压着文件，留着也无所谓（临时目录）。
+    }
+  }
+}
+
+console.log("");
+if (problems.length > 0) {
+  console.log(`烟测失败 ${problems.length} 项：`);
+  for (const item of problems) console.log(`  - ${item}`);
+  process.exitCode = 1;
+} else {
+  console.log("烟测全绿。");
+}

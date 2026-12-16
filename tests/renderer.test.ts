@@ -195,6 +195,39 @@ describe("renderFrame", () => {
     // 四个节点的度都不足 4，缩到 0.4 倍时全部不画标签
     expect(ctx.count("fillText")).toBe(0);
   });
+
+  it("draws a pin mark beside pinned nodes", () => {
+    const built = scene(graph);
+    const plain = new Recorder();
+    renderFrame(plain, built, near, viewport, { grid: false, labels: false });
+    const pinned = new Recorder();
+    renderFrame(pinned, built, near, viewport, { grid: false, labels: false, pinned: new Set(["a"]) });
+
+    // 一颗标记 = 光晕 + 实心点：两次 arc / 两次 fill，全是实心、不描边
+    expect(pinned.count("arc")).toBe(plain.count("arc") + 2);
+    expect(pinned.count("fill")).toBe(plain.count("fill") + 2);
+    expect(pinned.count("stroke")).toBe(plain.count("stroke"));
+  });
+
+  it("draws a pin mark outside the corner of pinned cards", () => {
+    const cards: LooseGraph = {
+      nodes: [
+        { id: "a", label: "甲", type: "person" },
+        { id: "b", label: "乙", type: "event" },
+      ],
+      edges: [["a", "b", "skeleton"]],
+    };
+    const normalized = normalizeGraph(cards, { shapes: { card: true } });
+    const built = buildScene(normalized, assignLayout(normalized.nodes));
+
+    const plain = new Recorder();
+    renderFrame(plain, built, near, viewport, { grid: false, labels: false });
+    const pinned = new Recorder();
+    renderFrame(pinned, built, near, viewport, { grid: false, labels: false, pinned: new Set(["a"]) });
+
+    expect(pinned.count("arc")).toBe(plain.count("arc") + 2);
+    expect(pinned.count("fill")).toBe(plain.count("fill") + 2);
+  });
 });
 
 describe("zoomFactor", () => {

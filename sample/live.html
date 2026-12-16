@@ -41,7 +41,7 @@
   <span class="spacer"></span>
   <span id="meta"></span>
 </header>
-<div id="hud">滚轮缩放 · 拖拽平移（松手有惯性）· 点击聚焦 · <kbd>↑</kbd><kbd>↓</kbd> 切换 · <kbd>Esc</kbd> 取消 · 双击复位</div>
+<div id="hud">滚轮缩放 · 拖拽平移（松手有惯性）· 拖节点可移动并钉住 · 双击节点钉住/解除 · 点击聚焦 · <kbd>↑</kbd><kbd>↓</kbd> 切换 · <kbd>Esc</kbd> 取消 · 双击空白复位</div>
 <div id="stage"></div>
 
 <script type="importmap">
@@ -94,6 +94,10 @@
       },
       onFocusChange: (id) => {
         if (!id) meta.textContent = search.value ? `命中 ${handle.matches.size}` : base;
+      },
+      onPinsChange: (pins) => {
+        const count = Object.keys(pins).length;
+        meta.textContent = count > 0 ? `${base} · 已钉住 ${count}` : `${base} · seed 7`;
       },
     });
     // 让画布先拿到焦点：方向键、Esc 不用先点一下才生效。

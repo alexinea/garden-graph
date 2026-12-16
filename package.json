@@ -16,6 +16,7 @@
     "demos": "node tools/build-demos.mjs",
     "serve": "node tools/serve.mjs",
     "smoke": "node tools/bindings-smoke.mjs",
+    "smoke:interaction": "node tools/interaction-smoke.mjs",
     "changeset": "changeset",
     "version": "changeset version",
     "release": "pnpm publish:packages",
