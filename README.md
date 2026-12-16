@@ -6,7 +6,7 @@ A framework-agnostic Canvas 2D graph engine for knowledge gardens: deterministic
 
 Cards are a layer, not a mode: `shapes: { card: true }` turns every node into a rectangle, packed so nothing overlaps, and all three layouts keep working underneath.
 
-> Status: **0.1.0**. Layouts are pinned by fixtures; the M3 interaction set is complete and the React / Vue bindings have landed (M5). `0.x` follows semver-for-prerelease — minor bumps may change behaviour, patch bumps never do. Layout coordinates are part of the contract.
+> Status: **0.2.2** (`@alexinea/garden-graph`), **0.2.0** (bindings), **0.2.0** (`core`). Layouts are pinned by fixtures; the M3 interaction set is complete, the card graph layer has landed, and both bindings switch cards / theme / focus at runtime. `0.x` follows semver-for-prerelease — minor bumps may change behaviour, patch bumps never do. Layout coordinates are part of the contract.
 
 ## Install
 
@@ -109,6 +109,23 @@ pnpm build
 ```
 
 Requires Node 20+ and pnpm 11+.
+
+## Release
+
+Publishing goes through **pnpm**, never `npm publish` from a package directory.
+
+```bash
+pnpm changeset            # list every package whose public surface changed — core included
+pnpm changeset version    # bump versions, write CHANGELOGs, consume the changesets
+pnpm build && pnpm test
+pnpm publish:packages     # pnpm -r publish: rewrites workspace: ranges to real versions
+```
+
+Why pnpm: `pnpm publish` replaces `workspace:^` with the actual version (`^0.2.0`) in the packed manifest, and `pnpm -r publish` skips packages whose version is already on the registry. `npm publish` ships the protocol verbatim — no npm client can install that. `@alexinea/garden-graph@0.2.0` went out that way and had to be deprecated. `pnpm publish --dry-run` prints the packed manifest; check dependency ranges there before the real run.
+
+A changeset that forgets a package whose exports changed will not bump it: core was missed once, and the dependent package pointed at a core without `rectPort`. `pnpm changeset status` lists what will be bumped; when in doubt, compare the built `dist/index.js` export lists.
+
+The registry asks for a 2FA one-time password on publish: pass `--otp=<code>` or run in an interactive terminal.
 
 ## Demo
 

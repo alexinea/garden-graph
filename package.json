@@ -18,7 +18,7 @@
     "smoke": "node tools/bindings-smoke.mjs",
     "changeset": "changeset",
     "version": "changeset version",
-    "release": "pnpm build && changeset publish --registry=https://registry.npmjs.org/",
+    "release": "pnpm publish:packages",
     "publish:packages": "pnpm build && pnpm -r --filter \"./packages/*\" publish --registry=https://registry.npmjs.org/ --access public --no-git-checks"
   },
   "devDependencies": {
