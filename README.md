@@ -52,6 +52,7 @@ const graph = createGraph({
   constellationRings,        // optional: type → ring radius, for vocabularies other than the default
   searchText: (node) => node.label ?? "",  // optional: add aliases / pinyin / English names
   onSelect, onFocusChange,
+  onHover,                   // optional: (id, canvas-local point) on hover — draw your own tooltip
   onPinsChange,              // optional: id → [x, y] whenever the user drags or toggles a pin
 });
 
@@ -73,6 +74,7 @@ graph.fit();
 | Node drag / pin | pressing a node drags that node instead of the camera; dropping it pins it at that world position (coordinates quantized to 4 decimals like the layouts). Edges and card ports follow live. Double-clicking a node toggles its pin; double-clicking empty space still refits. Pins survive mode switches, card toggles and `setGraph`, and are dropped when their node disappears. `onPinsChange` reports a JSON-safe `{ id: [x, y] }` snapshot for the host to save; `setPins` replays it without echoing back |
 | Wheel / pinch | wheel zooms around the cursor (`zoomAt`); two-finger pinch pans by the midpoint shift and zooms by the finger-distance ratio (`pinchBetween`), then hands back to one-finger pan without firing a click |
 | Click | selects and focuses; hit radius is `max(6, radius·zoom + 10)` |
+| Hover | `onHover(id, point)` fires when the pointer enters a node, again on every move while it stays on that node (same id = "still hovering, just moved" — the host's tooltip follows the pointer), and `(null, null)` when it leaves the node, leaves the canvas, presses the pointer, or the node vanishes from `setGraph`. `point` is CSS pixels relative to the canvas's top-left. The tooltip itself is host DOM; the handle also exposes `hoverId` |
 | Keyboard | `↑`/`↓` walk the reading order (row by row, left to right feeding `nextId`), `Enter` focuses, `Esc` clears, `0` refits |
 | Modes | `force` = relationship structure, `constellation` = type distribution, `array` = countable shelves (grouped by type, degree-ordered) — all three share the same ±0.86 frame and the same `fit()` |
 

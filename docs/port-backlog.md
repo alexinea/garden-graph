@@ -16,7 +16,7 @@ garden-graph 的能力，而是把插件里已经验证过的能力**回移**到
 | 1 | 卡片图谱：每类节点一套卡片尺寸（`person 196×68` / `event 212×80` / `keyword 184×58` / `organization 200×68`）、端口圆环画在卡片边框线上、DOM 卡片层与 canvas 双视图切换 | 插件 `main.ts`：`CARD_SIZE`、`cardHalf()`、`rectPort()`、`rebuildCards()`、`createCardEl()`、`syncCards()` | 引擎侧新增"第二层"：矩形节点 + 端口几何 + 矩形命中；DOM 卡片层由宿主渲染，引擎只给屏幕坐标 | **P0 · 已回移**（见下） |
 | 2 | 小地图（视口矩形 + 全图缩略） | `buildMinimap()` / `updateMinimap()` | 引擎可选模块：独立 canvas，读同一份 scene 与 camera | P1 |
 | 3 | 头像气泡（人物/组织头像，按类型扩散动画） | `resolveGraphAvatar()`、`avatarFor()`、`bubbleStart` | 引擎开 overlay 钩子：`drawOverlay(ctx, frame)`，头像由宿主解码与缓存 | P1 |
-| 4 | 悬停卡片（DOM 浮层，含简介、头衔、关系数） | `src/ui/hover-tip.ts` | 不进引擎；引擎只需 `onHover(id, screenPoint)` 回调 | P1 |
+| 4 | 悬停卡片（DOM 浮层，含简介、头衔、关系数） | `src/ui/hover-tip.ts` | 不进引擎；引擎只需 `onHover(id, screenPoint)` 回调 | **P1 · 已回移**（见下） |
 | 5 | 拖拽节点带出邻域、双击钉住 | `setupPointer()` | 引擎内：指针拖动改变固定位，双击解除 | **P1 · 已回移**（见下） |
 | 6 | 进场动画（1.15s 从中心展开）、`simAlpha` 收敛 | `advanceAnimation()` | 引擎内：`intro` 与 `simAlpha` 两个时序量进 renderer | P2 |
 | 7 | 力学四参数滑杆实时调参 | `forceInputs` + `forceConfig()` | 引擎暴露 `setOptions(ForceOptions)` + 重排 | P2 |
@@ -70,3 +70,19 @@ garden-graph 的能力，而是把插件里已经验证过的能力**回移**到
 | 松手给冲量、双击打开节点 | 松手不再判点击、不再给惯性；双击节点改为钉住 / 解除 | 双击打开笔记是宿主的事：插件里 `dblclick` 已有 `openNode`，引擎把双击让给钉住后，宿主需要用 `onSelect` 或单击事件接管打开 |
 
 还没回移的：与 #1 一起挂在插件侧的「DOM 卡片层同步、双视图切换」；#5 自身的尾项是绑定层（React / Vue）的 `pins` / `onPinsChange` props 透传，.NET 三端视图的同类交互也要等各自 `GardenGraphView` 跟进。
+
+## #4 回移现状（2026-12-16）
+
+引擎侧已落地（D16），`tests/hover.test.ts` 8 例覆盖；浮层本身按原计划留在宿主：
+
+| 插件能力 | 引擎里的落点 | 差异 |
+| --- | --- | --- |
+| `updateHover()` 改变 `hoverId` 时 `schedule(card, clientX, clientY)` | `onHover(id, point)`：进入节点回调一次，`point` 为画布内 CSS 像素 | 浮层仍由宿主画（引擎零 DOM）；坐标由视口坐标改成画布内坐标，宿主加 `canvas.getBoundingClientRect()` 即回视口坐标 |
+| 同一目标上继续移动时 `move(clientX, clientY)` | 同一个 id 连续回调、`point` 更新 | 口径一致：宿主按「id 变没变」分派 schedule / move |
+| `pointerdown` 时 `hoverTip?.hide()` | 指针按下即回调 `(null, null)`；拖画布顺带清空 `hoverId`，拖节点保留 `hoverId` 供邻域高亮但不再报位置 | 拖节点期间插件也不弹卡片，一致 |
+| `pointerleave` / `focusNode` 时 `hide()` | 新增 `pointerleave` 监听清空并回调 `(null, null)`；`setGraph` 换走悬停节点同样回调 | `focusNode` 后是否收起由宿主在 `onFocusChange` / `onSelect` 里决定 |
+| 卡片模式下不弹卡片（`viewMode === "card"`） | 引擎不判断——`onHover` 照常报 id | 宿主的判断：卡片态下忽略 `onHover` 即可 |
+
+还没回移的（仍是插件独有）：`HoverTip` 的版式与内容拼装（头像、头衔、关系数、简介七行截断）——这是《世界拼图》的档案知识，永远留在插件，副本插件与正式版切换依赖时把 `onHover` 接到现有的 `hoverTip.schedule/move/hide` 上即可。绑定层（React / Vue）的 `onHover` props 透传也未做。
+
+剩下 P1：#3 头像气泡 overlay 钩子、#2 小地图。

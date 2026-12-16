@@ -26,6 +26,11 @@
   #hud { padding: 6px 16px; color: #8b857c; border-bottom: 1px solid rgba(35,33,30,.06); }
   kbd { font: inherit; border: 1px solid rgba(35,33,30,.16); border-bottom-width: 2px; border-radius: 4px;
     padding: 0 4px; background: #fff; }
+  /* 悬停浮层是宿主自己画的 DOM（引擎只通过 onHover 报 id 与画布内坐标） */
+  #tip { position: fixed; left: 0; top: 0; z-index: 10; display: none; pointer-events: none;
+    max-width: 240px; padding: 6px 10px; border-radius: 8px; background: rgba(35,33,30,.92);
+    color: #fbfaf7; font-size: 12px; line-height: 1.5; box-shadow: 0 8px 24px -8px rgba(0,0,0,.35); }
+  #tip.is-visible { display: block; }
 </style>
 </head>
 <body>
@@ -43,6 +48,7 @@
 </header>
 <div id="hud">滚轮缩放 · 拖拽平移（松手有惯性）· 拖节点可移动并钉住 · 双击节点钉住/解除 · 点击聚焦 · <kbd>↑</kbd><kbd>↓</kbd> 切换 · <kbd>Esc</kbd> 取消 · 双击空白复位</div>
 <div id="stage"></div>
+<div id="tip" role="tooltip" aria-hidden="true"></div>
 
 <script type="importmap">
   {
@@ -72,9 +78,31 @@
   );
 
   const cardsButton = document.getElementById("cards");
+  const tip = document.getElementById("tip");
   let cardsOn = new URLSearchParams(location.search).has("cards");
   let startMode = new URLSearchParams(location.search).get("mode") ?? "force";
   let handle = null;
+
+  /**
+   * 悬停卡片是宿主自己的 DOM：引擎只通过 onHover(id, point) 报「悬着谁、指针在画布哪儿」，
+   * `point` 加画布矩形就是视口坐标。同一个 id 连续回调 = 浮层跟手；null = 收起。
+   */
+  function placeTip(id, point) {
+    if (!id || !point) {
+      tip.classList.remove("is-visible");
+      tip.setAttribute("aria-hidden", "true");
+      return;
+    }
+    const node = handle.scene.byId.get(id);
+    tip.textContent = node ? `${node.label ?? id} · 度 ${node.degree}` : id;
+    tip.classList.add("is-visible");
+    tip.setAttribute("aria-hidden", "false");
+    const rect = handle.canvas.getBoundingClientRect();
+    const left = Math.min(window.innerWidth - 220, rect.left + point.x + 16);
+    const top = Math.min(window.innerHeight - 44, rect.top + point.y + 16);
+    tip.style.left = `${Math.max(8, left)}px`;
+    tip.style.top = `${Math.max(8, top)}px`;
+  }
 
   /**
    * 卡片开关走 setCards：形状变了要重排，但相机与选中都留着，
@@ -82,6 +110,7 @@
    */
   function mount() {
     if (handle) handle.destroy();
+    placeTip(null, null);
     handle = createGraph({
       container: stage,
       graph,
@@ -99,6 +128,7 @@
         const count = Object.keys(pins).length;
         meta.textContent = count > 0 ? `${base} · 已钉住 ${count}` : `${base} · seed 7`;
       },
+      onHover: (id, point) => placeTip(id, point),
     });
     // 让画布先拿到焦点：方向键、Esc 不用先点一下才生效。
     handle.canvas.focus({ preventScroll: true });

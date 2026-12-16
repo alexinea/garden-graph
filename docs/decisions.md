@@ -253,3 +253,30 @@ garden-graph-dotnet/
 验收：`tests/drag.test.ts` 12 例（拖动落位与钉住、连线端点跟随、点击与手抖不误钉、缩放后按 `screenToWorld` 折算、跨 `setMode`/`setCards` 保持、双击开关、空白双击复位、`pin`/`unpin`/`setPins`/初始 `pins`/节点消失清钉）；`tests/pins.test.ts` 8 例（量化、拒收非有限数、不修改入参、快照往返）；`tests/renderer.test.ts` 增两例断言点图与卡片各多两颗标记 arc。
 
 未做：邻居不跟手（方案 C 的模拟器），以及绑定层（React / Vue）对 `pins` 的 props 透传——两项都留给后续。
+
+## D16 悬停卡片不进引擎：只报 `onHover(id, point)`，浮层归宿主
+
+**决定**：`createGraph` 增加 `onHover(id, point)` 回调，句柄增加只读的 `hoverId`；引擎不画任何浮层 DOM（回移清单 #4）。
+
+插件的悬停卡片（`src/ui/hover-tip.ts`）是一张 376px 的 DOM 浮层：圆头像、中英文名、胶囊标签、简介七行截断，靠 `schedule(card, x, y)` 延迟 120ms 出现、`move(x, y)` 跟手、`hide()` 收起。它的内容全来自宿主的档案库（人物头衔、事件摘要、关键词定义），引擎手里只有 `id / label / type / degree`——放进引擎既画不对，也违反"引擎不认识宿主"的边界。
+
+候选：
+
+| 方案 | 做法 | 代价 |
+| --- | --- | --- |
+| A | 引擎带一套内置 tooltip（label + degree） | 与宿主浮层两套视觉；真要用还得换成宿主的，白写 |
+| **B（采用）** | 引擎只报 `onHover(id, point)`；浮层由宿主画 | 宿主多写几十行定位与显隐；换来引擎零 DOM、五端同一份事件语义 |
+| C | 只报 `onHover(id)`，坐标宿主自己从 `pointermove` 听 | 宿主得在画布上再挂一个监听器，和引擎的命中判定各算一遍，边缘处两边不一致 |
+
+落地契约：
+
+- `point` 是相对画布左上角的 CSS 像素（`pointOf(event)` 同口径）；宿主加 `canvas.getBoundingClientRect()` 即视口坐标；
+- 进入节点：回调 `(id, point)`；**在同一个节点上继续挪**：继续回调 `(id, 新 point)`——同一个 id 连续出现就是"还悬着，只是动了"，宿主据此区分插件的 `schedule` 与 `move`；离开节点或离开画布：`(null, null)`；
+- 指针一按下就回调 `(null, null)`（与插件 `pointerdown` 里 `hoverTip?.hide()` 一致）：拖画布时顺带清掉 hover，拖节点时保留 `hoverId` 供邻域高亮，但拖动过程中不再报悬停位置；松手后指针再动一下，同一个 id 会重新报出；
+- 悬停的节点从 `setGraph` 消失：清空并回调 `(null, null)`；
+- `setHover(id)` 是宿主自己下发的程序状态，不触发 `onHover`（不回声），与 `setFocus` 语义一致；
+- 新增 `pointerleave` 监听并在 `destroy` 里摘除。
+
+验收：`tests/hover.test.ts` 8 例（进入报 id 与画布内坐标、同节点移动继续报新坐标、离开节点报 null 且空白处不再报、pointerleave 清空、按下收起且拖画布期间不报、拖节点期间不报而松手后再动重新报、`setHover` 不回声、`setGraph` 换走节点时报 null）；`sample/live.html` 加了一张宿主自绘的 `#tip` 浮层；`tools/interaction-smoke.mjs` 在真浏览器里断言悬停出现、移到空白收起、按下收起（从 7 项增到 10 项）。
+
+未做：绑定层（React / Vue）的 `onHover` props 透传，以及复制插件里把 `#tip` 换成真正的 `HoverTip` 卡片——都留给正式版插件切换依赖时一起做。

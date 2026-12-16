@@ -160,8 +160,29 @@ try {
   const cameraBefore = await cdp.eval("({ ...globalThis.__garden.camera })");
   const start = await nodeScreen(cdp, id);
 
+  // 悬停：宿主 DOM 浮层跟着 onHover 出现；按下指针即收起
   await mouse(cdp, "mouseMoved", start.x, start.y);
+  await sleep(250);
+  const tipVisible = await cdp.eval("document.getElementById('tip').classList.contains('is-visible')");
+  const tipText = await cdp.eval("document.getElementById('tip').textContent");
+  check(tipVisible, "悬停节点时浮层出现");
+  check(tipText.length > 0 && tipText.includes("度"), `浮层内容来自命中的节点（${tipText}）`);
+
+  await mouse(cdp, "mouseMoved", 12, 120);
+  await sleep(200);
+  check(
+    !(await cdp.eval("document.getElementById('tip').classList.contains('is-visible')")),
+    "移到空白处浮层收起",
+  );
+
+  await mouse(cdp, "mouseMoved", start.x, start.y);
+  await sleep(200);
   await mouse(cdp, "mousePressed", start.x, start.y);
+  await sleep(120);
+  check(
+    !(await cdp.eval("document.getElementById('tip').classList.contains('is-visible')")),
+    "按下指针开始拖拽时浮层收起",
+  );
   await mouse(cdp, "mouseMoved", start.x + 30, start.y + 20);
   await mouse(cdp, "mouseMoved", start.x + 60, start.y + 40);
   await mouse(cdp, "mouseReleased", start.x + 60, start.y + 40);

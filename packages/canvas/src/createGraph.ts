@@ -38,6 +38,7 @@ import { renderFrame } from "./renderer.js";
 import type { GraphTheme } from "./theme.js";
 import { defaultTheme } from "./theme.js";
 import { matchNodes, nextId, pinchBetween, readingOrder, velocityFromSamples } from "./interaction.js";
+import type { ScreenPoint } from "./interaction.js";
 import type { GraphMode } from "./modes.js";
 import { planSwap, planSwapOn } from "./swap.js";
 
@@ -54,6 +55,17 @@ export interface CreateGraphOptions {
   padding?: number;
   onSelect?: (id: NodeId | null) => void;
   onFocusChange?: (id: NodeId | null) => void;
+  /**
+   * 悬停回调（回移 #4）：指针移到某个节点上、在同一个节点上继续挪、或离开节点时触发。
+   *
+   * - `point` 是相对画布左上角的 CSS 像素坐标；宿主加 `canvas.getBoundingClientRect()` 即视口坐标，
+   *   用来放 DOM 浮层（悬停卡片不进引擎，引擎只报位置）。
+   * - 同一个 id 连续回调表示「还悬着，只是指针动了」——对应插件的 `schedule` / `move` 两段式：
+   *   换 id 才重新计时，同 id 只挪浮层。
+   * - 离开节点、离开画布、或按下指针开始拖拽时回调 `(null, null)`，宿主据此隐藏浮层。
+   * - 程序调用 `setHover()` 不触发本回调（宿主自己下发的状态，不回声）。
+   */
+  onHover?: (id: NodeId | null, point: ScreenPoint | null) => void;
   /** 搜索匹配文本，默认 label。宿主可在这里拼上别名、拼音、英文名。 */
   searchText?: (node: { id: NodeId; label?: string; type?: string }) => string;
   /**
@@ -115,6 +127,8 @@ export interface GraphHandle {
   readonly camera: Camera;
   readonly mode: GraphMode;
   readonly matches: ReadonlySet<NodeId>;
+  /** 当前悬停命中的节点（指针或 `setHover` 给的），没有就是 null。 */
+  readonly hoverId: NodeId | null;
   readonly focusId: NodeId | null;
   /** 当前被钉住的节点 id。钉住的节点在重排（切模式、换形状、换图）里保持自己的位置。 */
   readonly pinned: ReadonlySet<NodeId>;
@@ -307,7 +321,11 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     scene = pins.size > 0 ? buildScene(normalized, layout) : planned.scene;
     pinnedSet = new Set(pins.keys());
 
-    if (hoverId && !scene.byId.has(hoverId)) hoverId = null;
+    if (hoverId && !scene.byId.has(hoverId)) {
+      // 悬停的节点被换走了：告诉宿主把浮层收起来，别指着一个不存在的 id。
+      hoverId = null;
+      options.onHover?.(null, null);
+    }
 
     const focusChanged = planned.focusId !== focusId;
     const selectionChanged = planned.selectedId !== selectedId;
@@ -541,6 +559,10 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     }
     canvas.focus({ preventScroll: true });
 
+    // 指针一按下就收起悬停浮层（宿主据此隐藏悬停卡片）；拖节点期间靠 hoverId 维持邻域高亮，
+    // 但不再报悬停位置，松手后指针再动一下又会重新报出同一个 id。
+    if (hoverId !== null) options.onHover?.(null, null);
+
     const pair = pinchPair();
     if (pair) {
       // 第二根手指落下：从平移切成捏合，别再把单指位移当成拖拽。
@@ -559,6 +581,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       if (hit && node) {
         const world = screenToWorld(camera, point.x, point.y);
         nodeDrag = { id: hit, dx: node.x - world.x, dy: node.y - world.y, moved: 0, active: false };
+        hoverId = hit;
         dragging = false;
         moved = 0;
         last = point;
@@ -567,6 +590,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       }
     }
 
+    hoverId = null;
     dragging = true;
     moved = 0;
     last = point;
@@ -631,7 +655,21 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       hoverId = hit;
       canvas.style.cursor = hit ? "pointer" : "grab";
       schedule();
+      options.onHover?.(hit, hit ? point : null);
+    } else if (hit) {
+      // 还悬在同一个节点上，只是指针挪了：宿主用同一个 id 继续回调来让浮层跟手。
+      options.onHover?.(hit, point);
     }
+  }
+
+  /** 指针离开画布：悬停清空、浮层收起。拖拽中离开不算——指针捕获期间的事件仍属于这次拖拽。 */
+  function onPointerLeave(): void {
+    if (dragging || nodeDrag || pinch) return;
+    if (hoverId === null) return;
+    hoverId = null;
+    canvas.style.cursor = "grab";
+    schedule();
+    options.onHover?.(null, null);
   }
 
   function onPointerUp(event: PointerEvent): void {
@@ -782,6 +820,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
   canvas.addEventListener("pointermove", onPointerMove);
   canvas.addEventListener("pointerup", onPointerUp);
   canvas.addEventListener("pointercancel", onPointerUp);
+  canvas.addEventListener("pointerleave", onPointerLeave);
   canvas.addEventListener("wheel", onWheel, { passive: false });
   canvas.addEventListener("keydown", onKeyDown);
   canvas.addEventListener("dblclick", onDblClick);
@@ -805,6 +844,9 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     },
     get focusId() {
       return focusId;
+    },
+    get hoverId() {
+      return hoverId;
     },
     get pinned() {
       return pinnedSet;
@@ -912,6 +954,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerUp);
+      canvas.removeEventListener("pointerleave", onPointerLeave);
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("keydown", onKeyDown);
       canvas.removeEventListener("dblclick", onDblClick);

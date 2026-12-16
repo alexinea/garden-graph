@@ -44,6 +44,7 @@ graph.fit();
 | `padding` | `number` | `56` | Screen-space inset used by `fit()`. |
 | `onSelect` | `(id \| null) => void` | — | Fires on click and on keyboard focus changes. |
 | `onFocusChange` | `(id \| null) => void` | — | Fires when the focus hull target changes. |
+| `onHover` | `(id \| null, point \| null) => void` | — | Pointer-driven hover for host-drawn tooltips. Fires on entering a node, again on every pointer move while it stays on the same node (same id = still hovering, moved — the plugin's `schedule` / `move` split), and `(null, null)` on leaving the node or canvas, on pointerdown, and when the hovered node vanishes from `setGraph`. `point` is CSS pixels relative to the canvas's top-left; add `canvas.getBoundingClientRect()` for viewport coordinates. `setHover()` is programmatic and does not echo. |
 | `searchText` | `(node) => string` | `node.label` | The only search seam. Concatenate aliases, pinyin, English names here. |
 | `constellationRings` | `Record<string, number>` | core `RINGS` | Type → ring radius. **Any vocabulary other than the built-in one must pass this**, or every type collapses onto the 0.7 fallback ring. |
 | `shapes` | `ShapeOptions` | none (circles) | `{ card: true }` draws every node as a card; per-node `shape: "rect"` also works. `size` overrides `DEFAULT_CARD_SIZE` per type. |
@@ -62,6 +63,7 @@ graph.fit();
 | `mode` | `GraphMode` | Current layout mode. |
 | `matches` | `ReadonlySet<NodeId>` | Current search result, ranked. |
 | `focusId` | `NodeId \| null` | Node whose 1-hop hull is drawn. |
+| `hoverId` | `NodeId \| null` | Node currently hovered (by the pointer or `setHover`). |
 | `pinned` | `ReadonlySet<NodeId>` | Nodes currently pinned: they keep their world position across relayouts. |
 | `pin(id, at?)` | `boolean` | Pins the node at `at` (world coordinates), or where it currently sits. `false` if the id is unknown. Fires `onPinsChange`. |
 | `unpin(id)` | `boolean` | Releases the pin; the node falls back to the layout's own coordinate. Returns whether it was pinned. Fires `onPinsChange`. |
