@@ -1,5 +1,11 @@
 # @alexinea/garden-graph
 
+## 0.2.1
+
+### Patch Changes
+
+- Fix the `@alexinea/garden-graph-core` dependency range. 0.2.0 was published straight from the package directory with npm, which does not rewrite the `workspace:` protocol, so the registry entry read `"@alexinea/garden-graph-core": "workspace:^"` and npm could not resolve it. 0.2.1 declares `^0.1.0`. No code changed.
+
 ## 0.2.0
 
 ### Minor Changes
