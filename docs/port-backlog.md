@@ -17,7 +17,7 @@ garden-graph 的能力，而是把插件里已经验证过的能力**回移**到
 | 2 | 小地图（视口矩形 + 全图缩略） | `buildMinimap()` / `updateMinimap()` | 引擎可选模块：独立 canvas，读同一份 scene 与 camera | P1 |
 | 3 | 头像气泡（人物/组织头像，按类型扩散动画） | `resolveGraphAvatar()`、`avatarFor()`、`bubbleStart` | 引擎开 overlay 钩子：`drawOverlay(ctx, frame)`，头像由宿主解码与缓存 | P1 |
 | 4 | 悬停卡片（DOM 浮层，含简介、头衔、关系数） | `src/ui/hover-tip.ts` | 不进引擎；引擎只需 `onHover(id, screenPoint)` 回调 | P1 |
-| 5 | 拖拽节点带出邻域、双击钉住 | `setupPointer()` | 引擎内：指针拖动改变固定位，双击解除 | P1 |
+| 5 | 拖拽节点带出邻域、双击钉住 | `setupPointer()` | 引擎内：指针拖动改变固定位，双击解除 | **P1 · 已回移**（见下） |
 | 6 | 进场动画（1.15s 从中心展开）、`simAlpha` 收敛 | `advanceAnimation()` | 引擎内：`intro` 与 `simAlpha` 两个时序量进 renderer | P2 |
 | 7 | 力学四参数滑杆实时调参 | `forceInputs` + `forceConfig()` | 引擎暴露 `setOptions(ForceOptions)` + 重排 | P2 |
 | 8 | 类型/国家过滤 chip、深度 1–3 下钻 | `isTypeVisible()`、`relatedGraphNodes()` | 引擎内：子图视图（`setFilter` + 深度邻域） | P2 |
@@ -58,3 +58,15 @@ garden-graph 的能力，而是把插件里已经验证过的能力**回移**到
 
 还没回移的（仍是插件独有）：DOM 卡片层的同步、双视图切换、卡片内多维内容、拖拽卡片改写缓存坐标。
 引擎只保证坐标、尺寸、命中与端口正确——这三件事一旦五端各写一份，必然对不齐。
+## #5 回移现状（2026-12-16）
+
+引擎侧已落地（D15），`tests/drag.test.ts` 12 例 + `tests/pins.test.ts` 8 例覆盖：
+
+| 插件能力 | 引擎里的落点 | 差异 |
+| --- | --- | --- |
+| 按节点拖拽（`dragMode = "node"`） | 主键命中节点即进入节点拖拽，抓取偏移固定，位移过 `CLICK_SLOP` 才开始 | 口径一致；卡片与圆点走同一套（插件卡片模式拖的是 DOM 卡片，引擎直接拖场景坐标） |
+| `item.fixed = true` | 钉住表 `id → 世界坐标` 叠在布局之上（`applyPins`） | 插件是模拟器里的临时固定，松手即清；引擎是持久的钉住，跨 `setMode` / `setCards` / `setGraph` 保留，靠 `onPinsChange` 交给宿主存档 |
+| 拖拽带出邻域（弹簧拽着邻居） | 拖动节点成为 `hoverId`，邻域高亮与凸包跟着走；连线端点、卡片端口实时重算 | **不等价**：静态引擎不跑模拟器，邻居不位移。要做真正的跟手需要方案 C 的活体模拟器，未立项 |
+| 松手给冲量、双击打开节点 | 松手不再判点击、不再给惯性；双击节点改为钉住 / 解除 | 双击打开笔记是宿主的事：插件里 `dblclick` 已有 `openNode`，引擎把双击让给钉住后，宿主需要用 `onSelect` 或单击事件接管打开 |
+
+还没回移的：与 #1 一起挂在插件侧的「DOM 卡片层同步、双视图切换」；#5 自身的尾项是绑定层（React / Vue）的 `pins` / `onPinsChange` props 透传，.NET 三端视图的同类交互也要等各自 `GardenGraphView` 跟进。

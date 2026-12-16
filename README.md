@@ -37,10 +37,10 @@ Full reference: **[docs/api.md](docs/api.md)** · embedding recipes (bundler, pl
 
 | Package | Role | Status |
 | --- | --- | --- |
-| `@alexinea/garden-graph-core` | Model, layouts (force / constellation / array), normalization, metrics, signatures, camera, geometry. Zero DOM. | 0.1.0 |
-| `@alexinea/garden-graph` | Canvas 2D renderer + DOM controller (`createGraph()`), including `setGraph()` for live data. | 0.1.0 |
-| `@alexinea/garden-graph-react` | React binding: `useGardenGraph()` + `<GardenGraph />`, with `cards` / `theme` / `focus` as live props. | 0.1.0 |
-| `@alexinea/garden-graph-vue` | Vue binding: `useGardenGraph()` + `<GardenGraph />`, same props, same diff, same semantics. | 0.1.0 |
+| `@alexinea/garden-graph-core` | Model, layouts (force / constellation / array), normalization, metrics, signatures, camera, geometry. Zero DOM. | 0.2.0 |
+| `@alexinea/garden-graph` | Canvas 2D renderer + DOM controller (`createGraph()`), including `setGraph()` for live data. | 0.2.2 |
+| `@alexinea/garden-graph-react` | React binding: `useGardenGraph()` + `<GardenGraph />`, with `cards` / `theme` / `focus` as live props. | 0.2.0 |
+| `@alexinea/garden-graph-vue` | Vue binding: `useGardenGraph()` + `<GardenGraph />`, same props, same diff, same semantics. | 0.2.0 |
 
 ## Interaction (M3)
 
@@ -52,6 +52,7 @@ const graph = createGraph({
   constellationRings,        // optional: type → ring radius, for vocabularies other than the default
   searchText: (node) => node.label ?? "",  // optional: add aliases / pinyin / English names
   onSelect, onFocusChange,
+  onPinsChange,              // optional: id → [x, y] whenever the user drags or toggles a pin
 });
 
 graph.setSearch("vue");      // → Set<NodeId>: matched nodes, ranked exact → prefix → contains
@@ -60,12 +61,16 @@ graph.setMode("array");      // "force" | "constellation" | "array"
 graph.setFocus(id);          // hull around the 1-hop neighbourhood, everything else dimmed
 graph.setCards(true);        // point graph ⇄ cards, camera kept
 graph.setTheme(darkTheme);   // repaint, no remount
+graph.pin(id, { x, y });     // pin a node at a world coordinate (omit it to pin where it sits)
+graph.unpin(id);             // release it; the node falls back to the layout's own coordinate
+graph.setPins(saved);        // restore a persisted table (passed to `pins` on creation too)
 graph.fit();
 ```
 
 | Behaviour | Detail |
 | --- | --- |
 | Drag | `pointerdown/move/up`; on release the camera keeps moving and decays with `stepInertia` (`friction 0.92`, stop below `0.05 px/frame`) |
+| Node drag / pin | pressing a node drags that node instead of the camera; dropping it pins it at that world position (coordinates quantized to 4 decimals like the layouts). Edges and card ports follow live. Double-clicking a node toggles its pin; double-clicking empty space still refits. Pins survive mode switches, card toggles and `setGraph`, and are dropped when their node disappears. `onPinsChange` reports a JSON-safe `{ id: [x, y] }` snapshot for the host to save; `setPins` replays it without echoing back |
 | Wheel / pinch | wheel zooms around the cursor (`zoomAt`); two-finger pinch pans by the midpoint shift and zooms by the finger-distance ratio (`pinchBetween`), then hands back to one-finger pan without firing a click |
 | Click | selects and focuses; hit radius is `max(6, radius·zoom + 10)` |
 | Keyboard | `↑`/`↓` walk the reading order (row by row, left to right feeding `nextId`), `Enter` focuses, `Esc` clears, `0` refits |

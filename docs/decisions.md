@@ -225,3 +225,31 @@ garden-graph-dotnet/
 - `createSync` 的差异顺序固定为 `setGraph → setMode → setCards → setSearch → setFocus → setTheme`：先换数据、再换形状、再算命中（命中要跑在新场景上）、再定位、最后换色；新增的三个 target 方法都是可选的，0.1 写下的自定义 target 不会崩。
 
 验收：`tests/sync.test.ts` 逐条钉住顺序与短路；`tests/bindings.dom.test.ts` 在 jsdom 里挂真组件断言形状与底色；`tools/bindings-smoke.mjs` 在 headless Chrome 里点真按钮、读 `window.__garden.scene`（41 节点全变矩形、三模式都保持卡片、换子集 20 张、关掉回点图）。
+
+## D15 拖动即钉住：钉住表是叠在布局上的覆盖层，不进布局算法
+
+**决定**：`canvas` 控制器持一张钉住表（`id → 世界坐标`，4 位小数），每次落布局、换形状、换模式、换图之后都把它叠回去；`GraphHandle` 增加 `pinned` / `pin` / `unpin` / `setPins`，`createGraph` 增加 `pins` 与 `onPinsChange`；`renderFrame` 增加 `options.pinned` 画标记。回移清单第 5 项（拖拽节点 / 双击钉住）按此落地。
+
+问题从插件来：《世界拼图》的图谱自带 760 tick 的活体模拟，拖节点是改 `fixed = true`、松手改回 `false` 并给它一个冲量，邻居被弹簧拽着走。garden-graph 的布局是纯函数 + fixture 钉死的（core 不许有状态），没有可改的 `fixed`。硬在引擎里再养一份模拟器，会把"同 seed 同坐标"的跨语言契约弄脏。
+
+候选：
+
+| 方案 | 做法 | 代价 |
+| --- | --- | --- |
+| A | 拖拽只改 `scene` 坐标，不落盘 | 一切重排（切模式、开关卡片、`setGraph`）都把拖过的位置收回布局；换形状必然复原 |
+| **B（采用）** | 钉住表叠在 planner 布局之上，落盘走 `onPinsChange` | 拖动时整份重建场景（105 节点约零点几毫秒）；不做活体模拟，邻居不跟手 |
+| C | 在 core 加带状态的力模拟器，支持 fixed | core 的纯函数契约与跨语言对拍全部要重写；.NET 五端跟着背一份模拟器 |
+
+落地契约：
+
+- 主键按在节点上：按下记下抓取偏移（指针世界坐标 → 节点中心），位移过了 `CLICK_SLOP`（4px）才算拖动；没过的仍当点击（选中 + 聚焦），手抖不会把节点钉死。右键（`button !== 0`）不进入节点拖拽；
+- 拖动中每一步把节点位置写进钉住表并重建场景，连线端点与卡片端口随节点走；拖动的节点同时成为 `hoverId`，邻域高亮与凸包跟着它——这是静态引擎里"带出邻域"的等价表达，不做邻居位移；
+- 双击节点：已钉住就解除（回到布局坐标），没钉住就钉在当前位置；双击空白仍是 `fit()`（旧行为保留，并补上 `destroy` 里的监听器摘除）；
+- 钉住在 `setMode` / `setCards` / `setShapes` / `setGraph` 里原样保留，节点从 `setGraph` 消失时它的钉住一起丢掉；
+- `onPinsChange` 只在用户动作（拖动松手、双击、`pin`/`unpin`）时发一份可 JSON 化的 `{ id: [x, y] }` 快照；`setPins` 是宿主下发，不回声；
+- 钉住坐标量化到 4 位小数，与布局输出同口径；钉到 ±0.86 框外不拒收，`fit()` 的包围盒自然把它算进去；
+- 标记画在节点右上角（圆点是半径外 45°，卡片是卡外角上），与悬停 / 聚焦的强调色描边不冲突（实心点 vs 描边环）。
+
+验收：`tests/drag.test.ts` 12 例（拖动落位与钉住、连线端点跟随、点击与手抖不误钉、缩放后按 `screenToWorld` 折算、跨 `setMode`/`setCards` 保持、双击开关、空白双击复位、`pin`/`unpin`/`setPins`/初始 `pins`/节点消失清钉）；`tests/pins.test.ts` 8 例（量化、拒收非有限数、不修改入参、快照往返）；`tests/renderer.test.ts` 增两例断言点图与卡片各多两颗标记 arc。
+
+未做：邻居不跟手（方案 C 的模拟器），以及绑定层（React / Vue）对 `pins` 的 props 透传——两项都留给后续。

@@ -49,6 +49,8 @@ graph.fit();
 | `shapes` | `ShapeOptions` | none (circles) | `{ card: true }` draws every node as a card; per-node `shape: "rect"` also works. `size` overrides `DEFAULT_CARD_SIZE` per type. |
 | `card` | `CardPackOptions \| false` | on when cards exist | `gap` (30), `aspect` (1.6 — pass the viewport ratio), `areaFactor`, rounds. `false` disables packing, which **will** overlap cards. |
 | `readableCardWidth` | `number` | `CARD_READABLE_WIDTH` (168) | Floor for **automatic** fits: the narrowest card never drops below this screen width. `0` disables it. See [readable fits](#readable-fits). |
+| `pins` | `PinnedPositions` | `{}` | Restore a saved pin table: `{ id: [x, y] }` in world coordinates. Unknown ids are dropped, coordinates quantized to 4 decimals. |
+| `onPinsChange` | `(pins: PinnedPositions) => void` | — | Fires after a user drag, a double-click toggle, or `pin()` / `unpin()` with a JSON-safe `{ id: [x, y] }` snapshot. `setPins` does not echo back. |
 
 #### `GraphHandle`
 
@@ -60,6 +62,10 @@ graph.fit();
 | `mode` | `GraphMode` | Current layout mode. |
 | `matches` | `ReadonlySet<NodeId>` | Current search result, ranked. |
 | `focusId` | `NodeId \| null` | Node whose 1-hop hull is drawn. |
+| `pinned` | `ReadonlySet<NodeId>` | Nodes currently pinned: they keep their world position across relayouts. |
+| `pin(id, at?)` | `boolean` | Pins the node at `at` (world coordinates), or where it currently sits. `false` if the id is unknown. Fires `onPinsChange`. |
+| `unpin(id)` | `boolean` | Releases the pin; the node falls back to the layout's own coordinate. Returns whether it was pinned. Fires `onPinsChange`. |
+| `setPins(pins)` | `void` | Replaces the whole pin table (e.g. after loading saved state asynchronously). Unknown ids are dropped; does not fire `onPinsChange`. |
 | `render()` | `void` | Force a repaint. Needed after you mutate the theme object in place. |
 | `fit(options?)` | `void` | Reframe all nodes using `padding`. `{ readable: true }` honours `readableCardWidth` (used by automatic fits); the default is a strict fit that fills the viewport. |
 | `setGraph(graph, options?)` | `void` | Swap the data under a live view. Camera, focus and selection survive; ids that no longer exist are cleared. See [setGraph](#setgraph-and-setgraphoptions). |
@@ -74,6 +80,8 @@ graph.fit();
 | `destroy()` | `void` | Detaches listeners, drops the canvas, releases resize observers. Call it in `onunload`. |
 
 `setCards` / `setShapes` are the one place where the handle re-normalizes: which nodes are rectangles, and how big, is decided while building the graph data, so the original `LooseGraph` is kept from `setGraph`. Camera is not reset — only the readable floor can change the scale, so whatever the user was looking at stays under their eyes.
+
+**Pinning.** Layouts are pure functions, so there is no live simulation to hold a node in place. Instead the handle keeps a pin table — `id → world coordinate` — overlaid on the planner's layout on every render pass (D15). Pressing a node with the primary button drags that node instead of the camera; moving more than 4px (`CLICK_SLOP`) writes its position into the table live, so edges and card ports follow, and dropping it fires `onPinsChange`. A press that never moves is still a click. Double-clicking a node toggles its pin; double-clicking empty space still refits. Pinned nodes survive `setMode`, `setCards` / `setShapes` and `setGraph`; a node that disappears takes its pin with it. Pinned positions are rendered as an accent dot at the upper-right of the node (outside the corner for cards), and a pinned node that is out of the layout's ±0.86 frame simply widens `fit()`. Unlike the Obsidian view's live simulation, dragging here does not tug neighbours — it highlights the 1-hop neighbourhood instead.
 
 #### `setGraph` and `SetGraphOptions`
 
@@ -117,6 +125,9 @@ Exported for hosts that drive their own canvas or need the same ranking rules.
 | `midpoint` / `spanOf` | `(pair) => ScreenPoint \| number` | Two-finger helpers. |
 | `pinchBetween` | `(prev, next) => PinchStep \| null` | Returns `null` below `PINCH_LIMITS.minSpan`; feeds pan + zoom in one step. |
 | `velocityFromSamples` | `(samples) => Point` | `{x, y, t}` samples → px/s, used for inertia. |
+| `applyPins(layout, pins)` | `(Layout, Map<NodeId, LayoutPoint>) => Layout` | Overlays pinned coordinates onto a layout without mutating it; returns the input when nothing applies. |
+| `quantizePin(x, y)` | `(number, number) => LayoutPoint \| null` | Rounds to the layouts' 4 decimals; `null` for non-finite input. |
+| `readPins(input)` / `snapshotPins(pins)` | plain object ⇄ `Map` | JSON-safe `{ id: [x, y] }` round-trip for host persistence; malformed entries are skipped. |
 
 ### Scene and rendering
 
@@ -124,7 +135,7 @@ Exported for hosts that drive their own canvas or need the same ranking rules.
 | --- | --- |
 | `buildScene(graph, layout)` | Resolves radius, degree, angle and visibility per node. |
 | `activeSet(scene, hoverId?, focusId?)` | `null` when nothing is dimmed, otherwise the set that stays lit. |
-| `renderFrame(ctx, scene, camera, viewport, options?)` | One full paint. `Canvas2D` is the minimal 2D context surface it needs. |
+| `renderFrame(ctx, scene, camera, viewport, options?)` | One full paint. `Canvas2D` is the minimal 2D context surface it needs. `options.pinned` draws the pin mark; `options.matches` / `hoverId` / `focusId` / `arrayMode` / `theme` behave as before. |
 | `zoomFactor(camera)` | `camera.scale` clamped to the visible band; radii and label sizes scale by it. |
 
 ### Theme
