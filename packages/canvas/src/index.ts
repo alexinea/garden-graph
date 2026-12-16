@@ -26,8 +26,8 @@ export type { PinnedPositions } from "./pins.js";
 export { activeSet, buildScene } from "./scene.js";
 export type { Scene, SceneEdge, SceneNode } from "./scene.js";
 
-export { renderFrame, zoomFactor } from "./renderer.js";
-export type { Canvas2D, RenderOptions } from "./renderer.js";
+export { AVATAR_RADIUS, avatarRadius, isDarkTheme, renderFrame, zoomFactor } from "./renderer.js";
+export type { Canvas2D, OverlayFrame, OverlayNode, RenderOptions } from "./renderer.js";
 
 export { GRID_STEP, LABEL_FONT, darkTheme, defaultTheme, lightTheme, themeFor } from "./theme.js";
 export type { GraphTheme } from "./theme.js";

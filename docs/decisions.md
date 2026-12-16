@@ -280,3 +280,30 @@ garden-graph-dotnet/
 验收：`tests/hover.test.ts` 8 例（进入报 id 与画布内坐标、同节点移动继续报新坐标、离开节点报 null 且空白处不再报、pointerleave 清空、按下收起且拖画布期间不报、拖节点期间不报而松手后再动重新报、`setHover` 不回声、`setGraph` 换走节点时报 null）；`sample/live.html` 加了一张宿主自绘的 `#tip` 浮层；`tools/interaction-smoke.mjs` 在真浏览器里断言悬停出现、移到空白收起、按下收起（从 7 项增到 10 项）。
 
 未做：绑定层（React / Vue）的 `onHover` props 透传，以及复制插件里把 `#tip` 换成真正的 `HoverTip` 卡片——都留给正式版插件切换依赖时一起做。
+
+## D17 头像与叠加层：引擎画头像盘，宿主画气泡；两者共用一份每帧节点表
+
+**决定**：`createGraph` 增加 `avatar(node)` 与 `drawOverlay(ctx, frame)` 两个钩子（回移清单 #3）；`renderFrame` 的 `RenderOptions` 同步；新增导出 `avatarRadius(screenRadius)`、`AVATAR_RADIUS`、`isDarkTheme(theme)` 与 `OverlayFrame` / `OverlayNode` 类型。头像图片的解码与缓存归宿主；裁圆、半径换算、邻域压暗、隔离环归引擎；扩散气泡等引擎不认识的东西由宿主在 overlay 里画。
+
+《世界拼图》的头像气泡有三块语义：头像图片按 vault 路径解码缓存（`avatarFor`）、头像圆替代类型色圆点（`drawRadius = max(10, min(18, r*1.35 + 3))`）、开头像时给该类型节点放一圈 0.9s 的扩散气泡（`bubbleStart`）。前两块与引擎现有的节点绘制绑定在一起，第三块是纯附加。
+
+候选：
+
+| 方案 | 做法 | 代价 |
+| --- | --- | --- |
+| A | 只开通用 `drawOverlay(ctx, frame)`，头像也由宿主画 | 头像圆的半径、压暗、隔离环要在五端各写一遍，必有像素级漂移；底层圆点被头像盖不干净（高 degree 节点头像圈比圆点小） |
+| B | 只开 `avatar(node)` 钩子，气泡也塞进引擎 | 气泡是宿主按类型开关的瞬态动画，引擎多背一份时间状态；其它角标、注记还得再开口子 |
+| **C（采用）** | `avatar(node)` 进节点绘制（替代圆点、接管环与钉住点），`drawOverlay(ctx, frame)` 作通用后出口子，二者共用 `collectVisuals` 算出的每帧节点表 | 引擎多一次每帧节点遍历（41 节点微不足道）；`Canvas2D` 接口增补 `clip` / `drawImage` 两个方法（0.x 类型面小改） |
+
+落地契约：
+
+- `avatar(node)`：返回已解码的图片（`CanvasImageSource`）；返回 `null` / `undefined` 或未提供时该节点照旧画类型色圆点。引擎不发起加载，不催重绘；图片到位后宿主自己调 `handle.render()`；
+- 头像圆半径 `avatarRadius(radius) = clamp(r × 1.35 + 3, 10, 18)`，输入是引擎画圆点的屏幕半径（`node.radius × k`，含 intro）；方形居中裁切（取 `min(w, h)` 的中点方块）后圆形 `clip`；外圈 `r + 1.3` 的底色隔离环（宽 2.2、不透明度 `alpha × 0.92`）+ `r + 0.4` 的发丝线（深底 `rgba(255,255,255,.16)`、浅底 `rgba(0,0,0,.13)`，由 `isDarkTheme` 按背景亮度判）；不套类型色圆环；
+- 有头像的节点：搜索环 / 悬停环 / 钉住点围着头像圆算（`r + 4.5`、`r + 5`、右上 45° 外），`degree ≥ 6` 的光晕不画（隔离环已经做了同样的事）；卡片节点不吃 `avatar` 钩子——卡片里的头像归宿主的 DOM 卡片层；
+- `drawOverlay(ctx, frame)`：每帧在节点画完、标签画之前调用一次；引擎在回调前后 `save` / `restore`，宿主乱改 `globalAlpha` 之类不会污染后面的标签；`frame` 带 `scene / camera / viewport / theme / k / hoverId / focusId / matches / active` 与 `nodes: OverlayNode[]`（顺序同 `scene.nodes`，含 `screen`、`radius`、`avatarRadius`、`alpha`、`culled`、`hit`、`match`）；`alpha` 已含邻域压暗与 intro，宿主直接拿去乘自己的系数；
+- 扩散气泡（宿主侧配方）：开关切换时记 `bubbleStart = performance.now()`；`age = (now - start) / 1000`，`0 ≤ age ≤ 0.9` 时对开启类型的圆节点画 `arc(screen.x, screen.y, avatarRadius + 4 + (age/0.9) × 24)`，`lineWidth 1.8`，`globalAlpha = item.alpha × (1 - p)² × 0.5`，颜色取类型色；宿主自己 rAF 调 `handle.render()` 直到 0.9s 结束，引擎不跑定时器；
+- 头像钩子每帧逐节点询问（`avatarPolls` 每帧 +节点数）；宿主想关头像只需让钩子返回 `null`，无需重建引擎。
+
+验收：`tests/renderer.test.ts` 新增 9 例（半径 10–18 钳制、头像盘替代圆点且先 `clip` 后 `drawImage`、120×80 图中心裁成 80×80 正方形、`null` 回落圆点、悬停环与钉住点围着头像圆、卡片不吃头像钩子、overlay 拿到的 `screen / alpha / avatarRadius` 与引擎一致、overlay 夹在节点与标签之间且前后 `save` / `restore`、`isDarkTheme` 按背景亮度判）；`sample/live.html` 加「头像」开关（8 个 core 节点现做 64×64 头像，点开播 0.9s 气泡）；`tools/interaction-smoke.mjs` 增 5 项（开关按下、`avatar` 钩子逐节点被询问、`drawOverlay` 画出气泡环、0.9s 后宿主停止重绘）并留截图 `artifacts/live-avatars.png`。
+
+未做：`filter: grayscale(1)`（讣告人物遗像去色）——`Canvas2D` 最小子集没有 `filter`，需要时宿主可在解码阶段或 overlay 里自行处理；React / Vue 绑定的 `avatar` / `drawOverlay` props 透传；副本 / 正式版插件接入。

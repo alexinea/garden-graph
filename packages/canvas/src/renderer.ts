@@ -38,10 +38,22 @@ export interface Canvas2D {
   lineTo(x: number, y: number): void;
   arcTo(x1: number, y1: number, x2: number, y2: number, radius: number): void;
   arc(x: number, y: number, radius: number, startAngle: number, endAngle: number): void;
+  clip(): void;
   fill(): void;
   stroke(): void;
   fillText(text: string, x: number, y: number): void;
   strokeText(text: string, x: number, y: number): void;
+  drawImage(
+    source: CanvasImageSource,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number,
+  ): void;
   measureText(text: string): { width: number };
   save(): void;
   restore(): void;
@@ -56,12 +68,69 @@ export interface RenderOptions {
   matches?: ReadonlySet<NodeId>;
   /** 被钉住的节点：右上角画一颗强调色小圆点（卡片挂在卡外右上角），表示它不跟重排走。 */
   pinned?: ReadonlySet<NodeId>;
+  /**
+   * 宿主提供的头像（回移 #3）：返回已解码好的图片，没加载好或没有就返回 null（退回圆点）。
+   * 图片的解码与缓存归宿主；裁剪成圆、半径换算、邻域压暗与隔离描边归引擎——
+   * 五端各算一遍这些数字，头像就会在五端差几个像素。
+   */
+  avatar?: (node: SceneNode) => CanvasImageSource | null | undefined;
+  /**
+   * 宿主叠加层：在节点画完、标签画之前调用一次，用来画引擎不认识的东西
+   * （头像气泡、角标、连线注记）。`frame` 里带着与引擎同一套算出来的节点屏幕坐标、
+   * 透明度与头像圆半径，宿主不用自己重算邻域压暗。
+   */
+  drawOverlay?: (ctx: CanvasRenderingContext2D, frame: OverlayFrame) => void;
   /** 0→1 的入场进度，用于节点放大与连线淡入。 */
   intro?: number;
   grid?: boolean;
   labels?: boolean;
   /** 列阵模式：连线压到 40%，否则一堆平行线会抢注意力。 */
   arrayMode?: boolean;
+}
+
+/** 头像圆的屏幕半径钳制区间（px），取自《世界拼图》：`max(10, min(18, r * 1.35 + 3))`。 */
+export const AVATAR_RADIUS = { min: 10, max: 18, scale: 1.35, pad: 3 } as const;
+
+/** 节点此刻在屏幕上的半径 → 头像圆半径。宿主在 overlay 里画头像气泡时用同一个数。 */
+export function avatarRadius(screenRadius: number): number {
+  return Math.max(
+    AVATAR_RADIUS.min,
+    Math.min(AVATAR_RADIUS.max, screenRadius * AVATAR_RADIUS.scale + AVATAR_RADIUS.pad),
+  );
+}
+
+/** 一帧里单个节点的可见状态，引擎画节点与宿主画 overlay 共用这一份。 */
+export interface OverlayNode {
+  id: NodeId;
+  node: SceneNode;
+  /** 节点中心的画布内坐标（CSS 像素）。 */
+  screen: Point;
+  /** 引擎画圆点用的屏幕半径（含 intro）；卡片与圆点都可能为 0 附近的小值，以 node.shape 为准。 */
+  radius: number;
+  /** 头像圆半径（屏幕 px）。宿主画气泡圆环时以它为基准。 */
+  avatarRadius: number;
+  /** 与引擎画节点时一致的透明度：邻域压暗与 intro 已折算在内。 */
+  alpha: number;
+  /** 被视口裁掉（画布外）。 */
+  culled: boolean;
+  hit: boolean;
+  match: boolean;
+}
+
+export interface OverlayFrame {
+  scene: Scene;
+  camera: Camera;
+  viewport: Viewport;
+  theme: GraphTheme;
+  /** 当前缩放倍率（camera.scale / WORLD_SCALE），与引擎画节点用的一致。 */
+  k: number;
+  hoverId: NodeId | null;
+  focusId: NodeId | null;
+  matches?: ReadonlySet<NodeId>;
+  /** 亮集（hover / focus 的一度邻域，含自己）；null 表示全亮。 */
+  active: ReadonlySet<NodeId> | null;
+  /** 每个节点的屏幕位置、透明度与头像半径，顺序同 scene.nodes。 */
+  nodes: readonly OverlayNode[];
 }
 
 const clamp = (value: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, value));
@@ -99,7 +168,7 @@ export function renderFrame(
   if (options.focusId && options.focusId !== options.hoverId) drawHull(ctx, scene, camera, theme, options.focusId, 1);
   if (options.hoverId) drawHull(ctx, scene, camera, theme, options.hoverId, 1);
 
-  drawNodes(ctx, scene, camera, theme, viewport, {
+  const pass: VisualPass = {
     k,
     active,
     intro: easedIntro,
@@ -107,7 +176,39 @@ export function renderFrame(
     focusId: options.focusId ?? null,
     matches: options.matches,
     pinned: options.pinned,
-  });
+    avatar: options.avatar,
+  };
+  const visuals = collectVisuals(scene, camera, viewport, pass);
+  drawNodes(ctx, theme, visuals, k);
+
+  // 宿主叠加层夹在节点与标签之间：头像气泡要盖住节点，标签还要压在气泡上面。
+  if (options.drawOverlay) {
+    const frame: OverlayFrame = {
+      scene,
+      camera,
+      viewport,
+      theme,
+      k,
+      hoverId: options.hoverId ?? null,
+      focusId: options.focusId ?? null,
+      ...(options.matches ? { matches: options.matches } : {}),
+      active,
+      nodes: visuals.map((visual) => ({
+        id: visual.node.id,
+        node: visual.node,
+        screen: visual.screen,
+        radius: visual.radius,
+        avatarRadius: visual.avatarRadius,
+        alpha: visual.alpha,
+        culled: visual.culled,
+        hit: visual.isHit,
+        match: visual.isMatch,
+      })),
+    };
+    ctx.save();
+    options.drawOverlay(ctx as unknown as CanvasRenderingContext2D, frame);
+    ctx.restore();
+  }
 
   ctx.globalAlpha = 1;
   if (options.labels !== false) {
@@ -240,7 +341,7 @@ function roundPath(ctx: Canvas2D, points: readonly Point[], radius: number): voi
   ctx.closePath();
 }
 
-interface NodePass {
+interface VisualPass {
   k: number;
   active: Set<NodeId> | null;
   intro: number;
@@ -248,33 +349,43 @@ interface NodePass {
   focusId: NodeId | null;
   matches?: ReadonlySet<NodeId>;
   pinned?: ReadonlySet<NodeId>;
+  avatar?: (node: SceneNode) => CanvasImageSource | null | undefined;
 }
 
-function drawNodes(
-  ctx: Canvas2D,
-  scene: Scene,
-  camera: Camera,
-  theme: GraphTheme,
-  viewport: Viewport,
-  pass: NodePass,
-): void {
+interface NodeVisual {
+  node: SceneNode;
+  screen: Point;
+  radius: number;
+  avatarRadius: number;
+  alpha: number;
+  culled: boolean;
+  isHit: boolean;
+  isMatch: boolean;
+  isPinned: boolean;
+  avatar: CanvasImageSource | null;
+}
+
+/**
+ * 每个节点的屏幕位置、半径、透明度与头像在这里一次算完；
+ * drawNodes 与 OverlayFrame 都读这一份，宿主在 overlay 里画气泡时不会和引擎差半像素或用错压暗系数。
+ */
+function collectVisuals(scene: Scene, camera: Camera, viewport: Viewport, pass: VisualPass): NodeVisual[] {
+  const visuals: NodeVisual[] = [];
   for (const node of scene.nodes) {
     const point = worldToScreen(camera, { x: node.x, y: node.y });
     const isCard = node.shape === "rect" && Boolean(node.w) && Boolean(node.h);
 
+    let culled: boolean;
     if (isCard) {
       const halfW = ((node.w as number) * pass.k) / 2 + 8;
       const halfH = ((node.h as number) * pass.k) / 2 + 8;
-      if (
+      culled =
         point.x < -halfW ||
         point.y < -halfH ||
         point.x > viewport.width + halfW ||
-        point.y > viewport.height + halfH
-      ) {
-        continue;
-      }
-    } else if (point.x < -80 || point.y < -80 || point.x > viewport.width + 80 || point.y > viewport.height + 80) {
-      continue;
+        point.y > viewport.height + halfH;
+    } else {
+      culled = point.x < -80 || point.y < -80 || point.x > viewport.width + 80 || point.y > viewport.height + 80;
     }
 
     const inSet = !pass.active || pass.active.has(node.id);
@@ -282,13 +393,63 @@ function drawNodes(
     const isMatch = pass.matches?.has(node.id) ?? false;
     const isPinned = pass.pinned?.has(node.id) ?? false;
     const alpha = (inSet ? 1 : 0.12) * (0.35 + 0.65 * pass.intro);
+    const radius = isCard ? 0 : Math.max(2.4, node.radius * pass.k * (0.7 + 0.3 * pass.intro));
+    // 头像只挂在圆节点上：卡片里的头像归宿主的 DOM 卡片层，不走画布。
+    const avatar = isCard ? null : (pass.avatar?.(node) ?? null);
+
+    visuals.push({
+      node,
+      screen: point,
+      radius,
+      avatarRadius: avatarRadius(radius),
+      alpha,
+      culled,
+      isHit,
+      isMatch,
+      isPinned,
+      avatar,
+    });
+  }
+  return visuals;
+}
+
+function drawNodes(ctx: Canvas2D, theme: GraphTheme, visuals: readonly NodeVisual[], k: number): void {
+  for (const visual of visuals) {
+    if (visual.culled) continue;
+    const { node, screen: point, radius, alpha, isHit, isMatch, isPinned } = visual;
+    const isCard = node.shape === "rect" && Boolean(node.w) && Boolean(node.h);
 
     if (isCard) {
-      drawCard(ctx, node, point, pass.k, theme, alpha, isHit, isMatch, isPinned);
+      drawCard(ctx, node, point, k, theme, alpha, isHit, isMatch, isPinned);
       continue;
     }
 
-    const radius = Math.max(2.4, node.radius * pass.k * (0.7 + 0.3 * pass.intro));
+    // 有头像的节点：圆点被头像盘替代，命中环、搜索环与钉住点围着头像圆画。
+    if (visual.avatar) {
+      const r = visual.avatarRadius;
+      drawAvatarDisc(ctx, point, r, alpha, theme, visual.avatar);
+      if (isMatch && !isHit) {
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, r + 4.5, 0, Math.PI * 2);
+        ctx.strokeStyle = theme.accent;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+      if (isHit) {
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, r + 5, 0, Math.PI * 2);
+        ctx.strokeStyle = theme.accent;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+      if (isPinned) {
+        drawPinMark(ctx, point.x + r * 0.78 + 4, point.y - r * 0.78 - 4, theme, theme.background, alpha);
+      }
+      continue;
+    }
+
     ctx.globalAlpha = alpha;
     ctx.beginPath();
     ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
@@ -324,6 +485,83 @@ function drawNodes(
       drawPinMark(ctx, point.x + radius * 0.78 + 4, point.y - radius * 0.78 - 4, theme, theme.background, alpha);
     }
   }
+}
+
+/**
+ * 圆形头像：方形居中裁切后裁进圆里，外圈一道底色隔离环 + 一道发丝线。
+ * 不套类型色圆环——彩色描边会让头像看起来像糖果；隔离环负责把头像从连线和邻居里"抠"出来。
+ */
+function drawAvatarDisc(
+  ctx: Canvas2D,
+  point: Point,
+  r: number,
+  alpha: number,
+  theme: GraphTheme,
+  image: CanvasImageSource,
+): void {
+  const size = imageSize(image);
+  if (size.w > 0 && size.h > 0) {
+    const side = Math.min(size.w, size.h);
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, r, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(image, (size.w - side) / 2, (size.h - side) / 2, side, side, point.x - r, point.y - r, r * 2, r * 2);
+    ctx.restore();
+  }
+
+  ctx.globalAlpha = alpha * 0.92;
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, r + 1.3, 0, Math.PI * 2);
+  ctx.strokeStyle = theme.background;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, r + 0.4, 0, Math.PI * 2);
+  ctx.strokeStyle = isDarkTheme(theme) ? "rgba(255,255,255,0.16)" : "rgba(0,0,0,0.13)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+/** 图片的像素尺寸：HTMLImageElement 用 naturalWidth，ImageBitmap / canvas 用 width。 */
+function imageSize(image: CanvasImageSource): { w: number; h: number } {
+  const source = image as {
+    naturalWidth?: number;
+    naturalHeight?: number;
+    videoWidth?: number;
+    videoHeight?: number;
+    width?: number;
+    height?: number;
+  };
+  const w = Number(source.naturalWidth || source.videoWidth || source.width || 0);
+  const h = Number(source.naturalHeight || source.videoHeight || source.height || 0);
+  return { w: Number.isFinite(w) ? w : 0, h: Number.isFinite(h) ? h : 0 };
+}
+
+/** 背景深不深：主题没有 dark 字段，按背景色相对亮度判（#rgb / #rrggbb / rgb() / rgba()）。 */
+export function isDarkTheme(theme: GraphTheme): boolean {
+  const color = theme.background.trim();
+  let r = 255;
+  let g = 255;
+  let b = 255;
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color);
+  if (hex) {
+    const digits = hex[1] as string;
+    const full = digits.length === 3 ? digits.replace(/(.)/g, "$1$1") : digits;
+    r = parseInt(full.slice(0, 2), 16);
+    g = parseInt(full.slice(2, 4), 16);
+    b = parseInt(full.slice(4, 6), 16);
+  } else {
+    const rgb = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(color);
+    if (!rgb) return false;
+    r = Number(rgb[1]);
+    g = Number(rgb[2]);
+    b = Number(rgb[3]);
+  }
+  return 0.299 * r + 0.587 * g + 0.114 * b < 128;
 }
 
 /** 钉住标记的半径：外圈是底色光晕，内圈是强调色实心点。任何缩放下都是同一颗。 */

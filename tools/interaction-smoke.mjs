@@ -9,9 +9,9 @@
  */
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const BASE = process.argv[2] ?? "http://127.0.0.1:4173";
@@ -233,6 +233,35 @@ try {
     Math.abs(released.x - dragged.x) > 0.01 || Math.abs(released.y - dragged.y) > 0.01,
     "解除后节点回到布局位置",
   );
+
+  // 头像与 overlay 钩子（回移 #3）：宿主画头像与 0.9s 扩散气泡，引擎负责裁圆、半径与压暗。
+  console.log("\n头像与 overlay（真浏览器）");
+  const beforeAvatars = await cdp.eval("({ ...window.__avatarDemo })");
+  await cdp.eval(`(() => {
+    const button = document.getElementById('avatars');
+    button.click();
+    return button.getAttribute('aria-pressed');
+  })()`);
+  await sleep(160);
+  const during = await cdp.eval(
+    "({ ...window.__avatarDemo, pressed: document.getElementById('avatars').getAttribute('aria-pressed') })",
+  );
+  check(during.pressed === "true", "头像开关按下");
+  check(
+    during.avatarPolls > beforeAvatars.avatarPolls,
+    `avatar 钩子逐节点被询问（+${during.avatarPolls - beforeAvatars.avatarPolls}）`,
+  );
+  check(during.bubbleRings > 0, `drawOverlay 画出了扩散气泡环（${during.bubbleRings} 个）`);
+
+  const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(resolve("artifacts/live-avatars.png"), Buffer.from(shot.data, "base64"));
+  console.log("  saved artifacts/live-avatars.png");
+
+  await sleep(1000); // 气泡 0.9s 结束
+  const settledA = await cdp.eval("window.__avatarDemo.bubbleRings");
+  await sleep(250);
+  const settledB = await cdp.eval("window.__avatarDemo.bubbleRings");
+  check(settledA === settledB, "0.9 秒后气泡环停止扩散（宿主停止重绘）");
 } finally {
   cdp?.close();
   child.kill();

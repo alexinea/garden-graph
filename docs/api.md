@@ -52,6 +52,8 @@ graph.fit();
 | `readableCardWidth` | `number` | `CARD_READABLE_WIDTH` (168) | Floor for **automatic** fits: the narrowest card never drops below this screen width. `0` disables it. See [readable fits](#readable-fits). |
 | `pins` | `PinnedPositions` | `{}` | Restore a saved pin table: `{ id: [x, y] }` in world coordinates. Unknown ids are dropped, coordinates quantized to 4 decimals. |
 | `onPinsChange` | `(pins: PinnedPositions) => void` | — | Fires after a user drag, a double-click toggle, or `pin()` / `unpin()` with a JSON-safe `{ id: [x, y] }` snapshot. `setPins` does not echo back. |
+| `avatar` | `(node: SceneNode) => CanvasImageSource \| null \| undefined` | — | Host-decoded avatar images (D17). Return the loaded image; `null` / `undefined` falls back to the type-coloured dot. The engine owns circular clipping, radius (`avatarRadius`, 10–18px), neighbourhood dimming and the background isolation ring; decode and cache on the host and call `handle.render()` when an image arrives. Cards never take avatars — their avatars belong to the host DOM card layer. |
+| `drawOverlay` | `(ctx: CanvasRenderingContext2D, frame: OverlayFrame) => void` | — | Host overlay, called once per frame **after nodes and before labels** (e.g. avatar bubble rings, badges). `frame` carries the same per-node geometry the engine just drew: `scene`, `camera`, `viewport`, `theme`, `k`, `hoverId`, `focusId`, `matches`, `active`, and `nodes: OverlayNode[]` with `screen`, `radius`, `avatarRadius`, `alpha`, `culled`, `hit`, `match` (D17). The engine wraps the call in `save` / `restore`. Animation timing is the host's job: drive repaints with `handle.render()`. |
 
 #### `GraphHandle`
 
@@ -137,8 +139,12 @@ Exported for hosts that drive their own canvas or need the same ranking rules.
 | --- | --- |
 | `buildScene(graph, layout)` | Resolves radius, degree, angle and visibility per node. |
 | `activeSet(scene, hoverId?, focusId?)` | `null` when nothing is dimmed, otherwise the set that stays lit. |
-| `renderFrame(ctx, scene, camera, viewport, options?)` | One full paint. `Canvas2D` is the minimal 2D context surface it needs. `options.pinned` draws the pin mark; `options.matches` / `hoverId` / `focusId` / `arrayMode` / `theme` behave as before. |
+| `renderFrame(ctx, scene, camera, viewport, options?)` | One full paint. `Canvas2D` is the minimal 2D context surface it needs (now including `clip` / `drawImage`). `options.pinned` draws the pin mark; `options.avatar` / `options.drawOverlay` are the D17 hooks; `options.matches` / `hoverId` / `focusId` / `arrayMode` / `theme` behave as before. |
+| `avatarRadius(screenRadius)` | `Math.max(10, Math.min(18, screenRadius * 1.35 + 3))` — node screen radius → avatar disc radius (px). Shared so host overlays draw bubbles around the same circle the engine drew (`AVATAR_RADIUS` holds the three constants). |
+| `isDarkTheme(theme)` | `boolean` — decides the avatar hairline colour from the background's relative luminance (`#rgb`, `#rrggbb`, `rgb()`); the theme has no explicit dark flag. |
 | `zoomFactor(camera)` | `camera.scale` clamped to the visible band; radii and label sizes scale by it. |
+
+`OverlayFrame` / `OverlayNode` are exported types: `OverlayNode` is `{ id, node, screen, radius, avatarRadius, alpha, culled, hit, match }`, where `alpha` already folds in neighbourhood dimming and `intro`.
 
 ### Theme
 

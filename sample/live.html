@@ -43,10 +43,11 @@
     <button data-mode="array" aria-pressed="false">列阵</button>
   </div>
   <button id="cards" class="toggle" aria-pressed="false">卡片</button>
+  <button id="avatars" class="toggle" aria-pressed="false">头像</button>
   <span class="spacer"></span>
   <span id="meta"></span>
 </header>
-<div id="hud">滚轮缩放 · 拖拽平移（松手有惯性）· 拖节点可移动并钉住 · 双击节点钉住/解除 · 点击聚焦 · <kbd>↑</kbd><kbd>↓</kbd> 切换 · <kbd>Esc</kbd> 取消 · 双击空白复位</div>
+<div id="hud">滚轮缩放 · 拖拽平移（松手有惯性）· 拖节点可移动并钉住 · 双击节点钉住/解除 · 点击聚焦 · <kbd>↑</kbd><kbd>↓</kbd> 切换 · <kbd>Esc</kbd> 取消 · 双击空白复位 · 「头像」开关演示 avatar / drawOverlay 钩子</div>
 <div id="stage"></div>
 <div id="tip" role="tooltip" aria-hidden="true"></div>
 
@@ -78,10 +79,78 @@
   );
 
   const cardsButton = document.getElementById("cards");
+  const avatarsButton = document.getElementById("avatars");
   const tip = document.getElementById("tip");
   let cardsOn = new URLSearchParams(location.search).has("cards");
   let startMode = new URLSearchParams(location.search).get("mode") ?? "force";
   let handle = null;
+
+  /**
+   * 头像演示（回移 #3）：引擎只开两个口子——
+   * `avatar(node)` 返回宿主解码好的图片（没有就 null，退回圆点）；
+   * `drawOverlay(ctx, frame)` 在节点与标签之间画宿主自己的东西（这里画扩散气泡）。
+   * 正式版插件里的头像是 vault 里的图片文件；示例里没法带 41 张图，就用 64×64 的小画布现做。
+   */
+  let avatarsOn = false;
+  const avatarImages = new Map();
+  const AVATAR_TYPES = new Set(["core"]);
+  function makeAvatar(label, color) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const g = canvas.getContext("2d");
+    g.fillStyle = color;
+    g.fillRect(0, 0, 64, 64);
+    g.fillStyle = "rgba(255,255,255,.9)";
+    g.font = "600 34px -apple-system, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText((label ?? "?").slice(0, 1), 32, 35);
+    return canvas;
+  }
+  const TYPE_COLORS = { core: "#3f6fd8", render: "#2f8f66", inter: "#b8702a", eco: "#7c5bd6" };
+  for (const node of graph.nodes) {
+    if (node.type && AVATAR_TYPES.has(node.type)) {
+      avatarImages.set(node.id, makeAvatar(node.label ?? node.id, TYPE_COLORS[node.type] ?? "#7c5bd6"));
+    }
+  }
+  let bubbleStart = -Infinity;
+  const BUBBLE_SECONDS = 0.9;
+  let bubbleFrame = 0;
+  const counters = { avatarPolls: 0, overlayCalls: 0, bubbleRings: 0 };
+  window.__avatarDemo = counters;
+
+  function animateBubbles() {
+    cancelAnimationFrame(bubbleFrame);
+    const tick = () => {
+      if (!avatarsOn || !handle) return;
+      handle.render();
+      if ((performance.now() - bubbleStart) / 1000 <= BUBBLE_SECONDS) {
+        bubbleFrame = requestAnimationFrame(tick);
+      }
+    };
+    bubbleFrame = requestAnimationFrame(tick);
+  }
+
+  /** 扩散气泡：以头像圆为基准向外扩 24px，0.9 秒淡出（与插件同一套系数）。 */
+  function drawBubbleRing(ctx, frame) {
+    counters.overlayCalls += 1;
+    const age = (performance.now() - bubbleStart) / 1000;
+    if (age < 0 || age > BUBBLE_SECONDS) return;
+    const progress = age / BUBBLE_SECONDS;
+    for (const item of frame.nodes) {
+      if (item.culled || item.node.shape === "rect") continue;
+      if (!item.node.type || !AVATAR_TYPES.has(item.node.type)) continue;
+      counters.bubbleRings += 1;
+      ctx.beginPath();
+      ctx.globalAlpha = item.alpha * (1 - progress) ** 2 * 0.5;
+      ctx.strokeStyle = TYPE_COLORS[item.node.type] ?? frame.theme.fallback;
+      ctx.lineWidth = 1.8;
+      ctx.arc(item.screen.x, item.screen.y, item.avatarRadius + 4 + progress * 24, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
 
   /**
    * 悬停卡片是宿主自己的 DOM：引擎只通过 onHover(id, point) 报「悬着谁、指针在画布哪儿」，
@@ -129,6 +198,11 @@
         meta.textContent = count > 0 ? `${base} · 已钉住 ${count}` : `${base} · seed 7`;
       },
       onHover: (id, point) => placeTip(id, point),
+      avatar: (node) => {
+        counters.avatarPolls += 1;
+        return avatarsOn ? (avatarImages.get(node.id) ?? null) : null;
+      },
+      drawOverlay: (ctx, frame) => drawBubbleRing(ctx, frame),
     });
     // 让画布先拿到焦点：方向键、Esc 不用先点一下才生效。
     handle.canvas.focus({ preventScroll: true });
@@ -148,6 +222,19 @@
     cardsButton.setAttribute("aria-pressed", String(cardsOn));
     meta.textContent = `${base} · ${cardsOn ? "卡片" : "点图"}`;
     handle.setCards(cardsOn);
+  });
+
+  avatarsButton.addEventListener("click", () => {
+    avatarsOn = !avatarsOn;
+    avatarsButton.setAttribute("aria-pressed", String(avatarsOn));
+    meta.textContent = `${base} · 头像${avatarsOn ? "开" : "关"}`;
+    if (avatarsOn) {
+      bubbleStart = performance.now();
+      animateBubbles();
+    } else {
+      cancelAnimationFrame(bubbleFrame);
+      handle.render();
+    }
   });
 
   let query = "";

@@ -30,11 +30,12 @@ import type {
   ShapeOptions,
   Viewport,
 } from "@alexinea/garden-graph-core";
-import type { Scene } from "./scene.js";
+import type { Scene, SceneNode } from "./scene.js";
 import { buildScene } from "./scene.js";
 import { applyPins, quantizePin, readPins, snapshotPins } from "./pins.js";
 import type { PinnedPositions } from "./pins.js";
 import { renderFrame } from "./renderer.js";
+import type { OverlayFrame } from "./renderer.js";
 import type { GraphTheme } from "./theme.js";
 import { defaultTheme } from "./theme.js";
 import { matchNodes, nextId, pinchBetween, readingOrder, velocityFromSamples } from "./interaction.js";
@@ -101,6 +102,19 @@ export interface CreateGraphOptions {
    * `setPins` 是宿主自己下发的，不回调。
    */
   onPinsChange?: (pins: PinnedPositions) => void;
+  /**
+   * 宿主头像（回移 #3）：返回已解码好的图片；没加载好、没有头像或该类型没开头像时返回 null，
+   * 该节点照旧画圆点。解码与缓存归宿主（`new Image()` + `onload → handle.render()`）；
+   * 裁成圆、头像圆半径换算（屏幕半径 ×1.35+3，夹在 10–18px）、邻域压暗、底色隔离环归引擎。
+   * 卡片节点不吃这个钩子——卡片里的人物头像由宿主的 DOM 卡片层负责。
+   */
+  avatar?: (node: SceneNode) => CanvasImageSource | null | undefined;
+  /**
+   * 宿主叠加层（回移 #3）：每帧在节点画完、标签画之前调用一次，用来画引擎不认识的东西
+   * （头像扩散气泡、角标、注记）。`frame.nodes` 带着与引擎一致的屏幕坐标、透明度与头像圆半径，
+   * 宿主不用自己重算压暗。动画（气泡环扩散 0.9s）由宿主驱动重绘：循环里调 `handle.render()`。
+   */
+  drawOverlay?: (ctx: CanvasRenderingContext2D, frame: OverlayFrame) => void;
 }
 
 export interface FitOptions {
@@ -360,6 +374,8 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       matches,
       pinned: pinnedSet,
       arrayMode: mode === "array",
+      ...(options.avatar ? { avatar: options.avatar } : {}),
+      ...(options.drawOverlay ? { drawOverlay: options.drawOverlay } : {}),
     });
   }
 

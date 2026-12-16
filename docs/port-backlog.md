@@ -15,7 +15,7 @@ garden-graph 的能力，而是把插件里已经验证过的能力**回移**到
 | --- | --- | --- | --- | --- |
 | 1 | 卡片图谱：每类节点一套卡片尺寸（`person 196×68` / `event 212×80` / `keyword 184×58` / `organization 200×68`）、端口圆环画在卡片边框线上、DOM 卡片层与 canvas 双视图切换 | 插件 `main.ts`：`CARD_SIZE`、`cardHalf()`、`rectPort()`、`rebuildCards()`、`createCardEl()`、`syncCards()` | 引擎侧新增"第二层"：矩形节点 + 端口几何 + 矩形命中；DOM 卡片层由宿主渲染，引擎只给屏幕坐标 | **P0 · 已回移**（见下） |
 | 2 | 小地图（视口矩形 + 全图缩略） | `buildMinimap()` / `updateMinimap()` | 引擎可选模块：独立 canvas，读同一份 scene 与 camera | P1 |
-| 3 | 头像气泡（人物/组织头像，按类型扩散动画） | `resolveGraphAvatar()`、`avatarFor()`、`bubbleStart` | 引擎开 overlay 钩子：`drawOverlay(ctx, frame)`，头像由宿主解码与缓存 | P1 |
+| 3 | 头像气泡（人物/组织头像，按类型扩散动画） | `resolveGraphAvatar()`、`avatarFor()`、`bubbleStart` | 引擎开 overlay 钩子：`drawOverlay(ctx, frame)`，头像由宿主解码与缓存 | **P1 · 已回移**（见下） |
 | 4 | 悬停卡片（DOM 浮层，含简介、头衔、关系数） | `src/ui/hover-tip.ts` | 不进引擎；引擎只需 `onHover(id, screenPoint)` 回调 | **P1 · 已回移**（见下） |
 | 5 | 拖拽节点带出邻域、双击钉住 | `setupPointer()` | 引擎内：指针拖动改变固定位，双击解除 | **P1 · 已回移**（见下） |
 | 6 | 进场动画（1.15s 从中心展开）、`simAlpha` 收敛 | `advanceAnimation()` | 引擎内：`intro` 与 `simAlpha` 两个时序量进 renderer | P2 |
@@ -85,4 +85,18 @@ garden-graph 的能力，而是把插件里已经验证过的能力**回移**到
 
 还没回移的（仍是插件独有）：`HoverTip` 的版式与内容拼装（头像、头衔、关系数、简介七行截断）——这是《世界拼图》的档案知识，永远留在插件，副本插件与正式版切换依赖时把 `onHover` 接到现有的 `hoverTip.schedule/move/hide` 上即可。绑定层（React / Vue）的 `onHover` props 透传也未做。
 
-剩下 P1：#3 头像气泡 overlay 钩子、#2 小地图。
+## #3 回移现状（2026-12-16）
+
+引擎侧已落地（D17）：`avatar(node)` 进节点绘制、`drawOverlay(ctx, frame)` 作通用后出口子；`tests/renderer.test.ts` 新增 9 例，`tools/interaction-smoke.mjs` 在真浏览器里增 5 项并留截图 `artifacts/live-avatars.png`：
+
+| 插件能力 | 引擎里的落点 | 差异 |
+| --- | --- | --- |
+| `resolveGraphAvatar()` + `avatarFor()` 解码并按路径缓存 | `avatar(node)` 钩子：宿主返回已解码图片，引擎每帧逐节点询问，`null` 回落圆点 | 解码与缓存全在宿主；引擎不发起加载、不催重绘，图片到位后宿主调 `handle.render()` |
+| `drawRadius = max(10, min(18, r*1.35 + 3))` | `avatarRadius(screenRadius)`（导出，`AVATAR_RADIUS` 常量），按引擎自己的屏幕半径折算 | 输入半径公式两边本就不同（已知数值分叉），头像圆按引擎半径换算后仍钳在 10–18px |
+| 圆形 clip + 居中方形裁切 + 背景隔离环 + 细描边 | `drawAvatarDisc()`：`clip` → `drawImage` 取 `min(w,h)` 中点方块；底色隔离环 `r+1.3` 宽 2.2、`alpha×0.92`；发丝线 `r+0.4` 宽 1（深底白 0.16 / 浅底黑 0.13，`isDarkTheme` 按背景亮度判） | 逐项同式；`filter: grayscale(1)`（遗像去色）未进 `Canvas2D` 最小子集，需要时宿主在解码阶段或 overlay 里自行处理 |
+| 悬停环、类型色圆点被头像替代 | 有头像的节点圆点不画；搜索环 / 悬停环 / 钉住点围着头像圆算，`degree ≥ 6` 光晕不画 | 引擎原有环半径（`r+4.5` / `r+5`）沿用，只把 `r` 换成头像圆；卡片节点不吃头像钩子（卡内头像属宿主 DOM 卡片层） |
+| `bubbleStart` + 0.9s 扩散气泡环 | `drawOverlay(ctx, frame)`：`frame.nodes` 带 `screen / avatarRadius / alpha / culled`，宿主自己按 `age/0.9` 画环并用 rAF 调 `handle.render()` 驱动动画 | 时序状态留在宿主，引擎不跑定时器；`alpha` 已含邻域压暗与 intro，宿主直接乘 `(1-p)²×0.5` |
+
+还没回移的：#3 的尾项是 React / Vue 绑定的 `avatar` / `drawOverlay` 透传，以及副本 / 正式版插件把现有 `avatarFor` 与气泡循环接到这两个钩子上。
+
+剩下 P1：#2 小地图。

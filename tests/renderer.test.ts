@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { WORLD_SCALE, assignLayout, normalizeGraph } from "@alexinea/garden-graph-core";
 import type { Camera, LooseGraph } from "@alexinea/garden-graph-core";
-import { buildScene, renderFrame, zoomFactor } from "@alexinea/garden-graph";
-import type { Canvas2D } from "@alexinea/garden-graph";
+import { AVATAR_RADIUS, avatarRadius, buildScene, darkTheme, isDarkTheme, lightTheme, renderFrame, zoomFactor } from "@alexinea/garden-graph";
+import type { Canvas2D, OverlayFrame } from "@alexinea/garden-graph";
 
 interface Call {
   op: string;
@@ -58,6 +58,24 @@ class Recorder implements Canvas2D {
 
   arc(x: number, y: number, radius: number, start: number, end: number): void {
     this.push("arc", [x, y, radius, start, end]);
+  }
+
+  clip(): void {
+    this.push("clip", []);
+  }
+
+  drawImage(
+    _source: CanvasImageSource,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number,
+  ): void {
+    this.push("drawImage", [sx, sy, sw, sh, dx, dy, dw, dh]);
   }
 
   fill(): void {
@@ -227,6 +245,162 @@ describe("renderFrame", () => {
 
     expect(pinned.count("arc")).toBe(plain.count("arc") + 2);
     expect(pinned.count("fill")).toBe(plain.count("fill") + 2);
+  });
+});
+
+describe("avatar & overlay（回移 #3）", () => {
+  const fakeImage = { naturalWidth: 120, naturalHeight: 80 } as unknown as CanvasImageSource;
+
+  it("clamps the avatar radius into 10–18 px", () => {
+    expect(avatarRadius(1)).toBe(AVATAR_RADIUS.min);
+    expect(avatarRadius(8)).toBeCloseTo(8 * 1.35 + 3, 10); // 13.8，落在区间内
+    expect(avatarRadius(30)).toBe(AVATAR_RADIUS.max);
+  });
+
+  it("draws the avatar disc instead of the type-coloured dot", () => {
+    const built = scene(graph);
+    const plain = new Recorder();
+    renderFrame(plain, built, near, viewport, { grid: false, labels: false });
+
+    const withAvatar = new Recorder();
+    renderFrame(withAvatar, built, near, viewport, {
+      grid: false,
+      labels: false,
+      avatar: (node) => (node.id === "a" ? fakeImage : null),
+    });
+
+    expect(withAvatar.count("drawImage")).toBe(1);
+    expect(withAvatar.count("clip")).toBe(1);
+    // a 的实心圆点不画了：fill 少一次；头像盘的外环 + 发丝线是两次 stroke
+    expect(withAvatar.count("fill")).toBe(plain.count("fill") - 1);
+    expect(withAvatar.count("stroke")).toBe(plain.count("stroke") + 2);
+
+    const clipAt = withAvatar.calls.findIndex((call) => call.op === "clip");
+    const imageAt = withAvatar.calls.findIndex((call) => call.op === "drawImage");
+    expect(clipAt).toBeGreaterThanOrEqual(0);
+    expect(imageAt).toBeGreaterThan(clipAt);
+  });
+
+  it("center-crops a non-square image to the avatar box", () => {
+    const built = scene(graph);
+    const ctx = new Recorder();
+    renderFrame(ctx, built, near, viewport, {
+      grid: false,
+      labels: false,
+      avatar: (node) => (node.id === "a" ? fakeImage : null),
+    });
+    const draw = ctx.calls.find((call) => call.op === "drawImage");
+    // 120×80 的图 → 取中间 80×80；目标框是正方形 2r × 2r
+    expect(draw?.args.slice(0, 4)).toEqual([20, 0, 80, 80]);
+    const [dw, dh] = draw?.args.slice(6) ?? [];
+    expect(dw).toBeCloseTo(dh ?? -1, 10);
+  });
+
+  it("falls back to the dot when the host has no avatar (null / undefined)", () => {
+    const built = scene(graph);
+    const plain = new Recorder();
+    renderFrame(plain, built, near, viewport, { grid: false, labels: false });
+    const fallback = new Recorder();
+    renderFrame(fallback, built, near, viewport, { grid: false, labels: false, avatar: () => null });
+    expect(fallback.count("drawImage")).toBe(0);
+    expect(fallback.count("fill")).toBe(plain.count("fill"));
+  });
+
+  it("rings hover / pin marks around the avatar disc, not the dot", () => {
+    const built = scene(graph);
+    const ctx = new Recorder();
+    renderFrame(ctx, built, near, viewport, {
+      grid: false,
+      labels: false,
+      hoverId: "a",
+      pinned: new Set(["a"]),
+      avatar: (node) => (node.id === "a" ? fakeImage : null),
+    });
+    const arcs = ctx.calls.filter((call) => call.op === "arc").map((call) => call.args[2] as number);
+    const r = avatarRadius(Math.max(2.4, built.byId.get("a")?.radius ?? 0));
+    // 悬停环：r + 5
+    expect(arcs).toContain(r + 5);
+    // 钉住点相对头像圆右上角：圆心 (x + r*0.78 + 4, y - r*0.78 - 4)，半径是 PIN_MARK.radius + halo = 4.8
+    expect(arcs).toContain(3.2 + 1.6);
+  });
+
+  it("does not give avatars to cards", () => {
+    const cards: LooseGraph = {
+      nodes: [
+        { id: "a", label: "甲", type: "person" },
+        { id: "b", label: "乙", type: "event" },
+      ],
+      edges: [["a", "b", "skeleton"]],
+    };
+    const normalized = normalizeGraph(cards, { shapes: { card: true } });
+    const built = buildScene(normalized, assignLayout(normalized.nodes));
+    const ctx = new Recorder();
+    renderFrame(ctx, built, near, viewport, { grid: false, labels: false, avatar: () => fakeImage });
+    expect(ctx.count("drawImage")).toBe(0);
+  });
+
+  it("hands the overlay the same screen coordinates, alpha and avatar radius as the engine", () => {
+    const built = scene(graph);
+    let frame: OverlayFrame | null = null;
+    const ctx = new Recorder();
+    renderFrame(ctx, built, near, viewport, {
+      grid: false,
+      labels: false,
+      hoverId: "a",
+      avatar: (node) => (node.id === "a" ? fakeImage : null),
+      drawOverlay: (_hostCtx, f) => {
+        frame = f;
+      },
+    });
+    expect(frame).not.toBeNull();
+    const overlay = frame as unknown as OverlayFrame;
+    expect(overlay.nodes).toHaveLength(4);
+    expect(overlay.k).toBeCloseTo(1, 10);
+    expect(overlay.hoverId).toBe("a");
+    expect(overlay.active?.has("a")).toBe(true);
+
+    const byId = new Map(overlay.nodes.map((item) => [item.id, item]));
+    const a = byId.get("a");
+    const c = byId.get("c");
+    expect(a?.alpha).toBeCloseTo(1, 10);
+    expect(c?.alpha).toBeCloseTo(0.12, 10); // 邻域外：与引擎画节点同一个压暗系数
+    expect(a?.avatarRadius).toBeCloseTo(avatarRadius(a?.radius ?? 0), 10);
+    expect(byId.get("c")?.avatarRadius).toBeCloseTo(avatarRadius(byId.get("c")?.radius ?? 0), 10);
+    for (const item of overlay.nodes) {
+      expect(Number.isFinite(item.screen.x)).toBe(true);
+      expect(Number.isFinite(item.screen.y)).toBe(true);
+    }
+  });
+
+  it("runs the overlay after nodes but before labels, and restores ctx state afterwards", () => {
+    const built = scene(graph);
+    const ctx = new Recorder();
+    let callsAtOverlay = -1;
+    renderFrame(ctx, built, near, viewport, {
+      grid: false,
+      drawOverlay: (hostCtx, _frame) => {
+        callsAtOverlay = ctx.calls.length;
+        // 宿主在 overlay 里乱改 alpha 不该污染后面的标签：引擎在前后 save / restore
+        hostCtx.globalAlpha = 0.01;
+      },
+    });
+    const totalLabels = ctx.count("fillText");
+    const labelsBefore = ctx.calls.slice(0, callsAtOverlay).filter((call) => call.op === "fillText").length;
+    expect(totalLabels).toBeGreaterThan(0);
+    expect(labelsBefore).toBeLessThan(totalLabels);
+    // overlay 前后各有一对 save/restore 夹着
+    const ops = ctx.calls.map((call) => call.op);
+    const saveBefore = ops.lastIndexOf("save", callsAtOverlay);
+    expect(saveBefore).toBeGreaterThanOrEqual(0);
+    expect(ops.slice(callsAtOverlay).includes("restore")).toBe(true);
+  });
+
+  it("tells light and dark themes apart from the background colour", () => {
+    expect(isDarkTheme(lightTheme)).toBe(false);
+    expect(isDarkTheme(darkTheme)).toBe(true);
+    expect(isDarkTheme({ ...darkTheme, background: "#000" })).toBe(true);
+    expect(isDarkTheme({ ...lightTheme, background: "rgb(20, 20, 22)" })).toBe(true);
+    expect(isDarkTheme({ ...lightTheme, background: "rgba(250, 250, 245, 0.9)" })).toBe(false);
   });
 });
 

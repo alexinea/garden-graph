@@ -54,6 +54,8 @@ const graph = createGraph({
   onSelect, onFocusChange,
   onHover,                   // optional: (id, canvas-local point) on hover — draw your own tooltip
   onPinsChange,              // optional: id → [x, y] whenever the user drags or toggles a pin
+  avatar,                    // optional: (node) => decoded image or null — circular avatar discs replace dots
+  drawOverlay,               // optional: (ctx, frame) after nodes & before labels — bubbles, badges
 });
 
 graph.setSearch("vue");      // → Set<NodeId>: matched nodes, ranked exact → prefix → contains
@@ -76,6 +78,7 @@ graph.fit();
 | Click | selects and focuses; hit radius is `max(6, radius·zoom + 10)` |
 | Hover | `onHover(id, point)` fires when the pointer enters a node, again on every move while it stays on that node (same id = "still hovering, just moved" — the host's tooltip follows the pointer), and `(null, null)` when it leaves the node, leaves the canvas, presses the pointer, or the node vanishes from `setGraph`. `point` is CSS pixels relative to the canvas's top-left. The tooltip itself is host DOM; the handle also exposes `hoverId` |
 | Keyboard | `↑`/`↓` walk the reading order (row by row, left to right feeding `nextId`), `Enter` focuses, `Esc` clears, `0` refits |
+| Avatars & overlay | `avatar(node)` returns a host-decoded image; the engine centre-crops it into a disc of `avatarRadius(node screen radius)` (10–18px), adds the background isolation ring and hairline, and moves hover / match rings and the pin mark onto the disc. `null` falls back to the dot; cards never take avatars. `drawOverlay(ctx, frame)` runs once per frame after nodes and before labels with the engine's own per-node `screen / avatarRadius / alpha` table, so hosts can draw bubble rings or badges that line up exactly. Image loading, caching and animation timing (call `handle.render()` from your own rAF) stay on the host |
 | Modes | `force` = relationship structure, `constellation` = type distribution, `array` = countable shelves (grouped by type, degree-ordered) — all three share the same ±0.86 frame and the same `fit()` |
 
 ## Design constraints
