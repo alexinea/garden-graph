@@ -139,6 +139,10 @@ export interface GraphHandle {
   readonly canvas: HTMLCanvasElement;
   readonly scene: Scene;
   readonly camera: Camera;
+  /** 当前视口（画布 CSS 像素尺寸）。给小地图等附属模块换算视口矩形用。 */
+  readonly viewport: Viewport;
+  /** 当前主题。`setTheme` 换过之后这里跟着变。 */
+  readonly theme: GraphTheme;
   readonly mode: GraphMode;
   readonly matches: ReadonlySet<NodeId>;
   /** 当前悬停命中的节点（指针或 `setHover` 给的），没有就是 null。 */
@@ -184,6 +188,15 @@ export interface GraphHandle {
   setShapes(shapes: ShapeOptions | undefined): void;
   /** 按阅读顺序（或当前命中顺序）前后跳一个节点。 */
   focusNext(delta: number): NodeId | null;
+  /**
+   * 把世界坐标点移到视口中心，倍率不变，触发重绘（小地图导航 / 「定位到节点」用）。
+   */
+  centerOn(world: { x: number; y: number }): void;
+  /**
+   * 订阅「主画布又画了一帧」：每次 `draw()` 之后调用，返回取消订阅函数。
+   * 小地图之外的附属模块（鹰眼、状态栏读数）也走这个口子；回调里别同步调用主图重绘。
+   */
+  subscribe(listener: () => void): () => void;
   destroy(): void;
 }
 
@@ -366,6 +379,9 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     ctx2d.setTransform(ratio, 0, 0, ratio, 0, 0);
   }
 
+  /** 主画布每画完一帧通知订阅者（小地图等附属模块）。遍历拷贝，回调里退订不会漏人。 */
+  const listeners = new Set<() => void>();
+
   function draw(): void {
     renderFrame(ctx2d as unknown as Parameters<typeof renderFrame>[0], scene, camera, viewport, {
       theme,
@@ -377,6 +393,7 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       ...(options.avatar ? { avatar: options.avatar } : {}),
       ...(options.drawOverlay ? { drawOverlay: options.drawOverlay } : {}),
     });
+    for (const listener of [...listeners]) listener();
   }
 
   function schedule(): void {
@@ -852,6 +869,12 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
     get camera() {
       return camera;
     },
+    get viewport() {
+      return viewport;
+    },
+    get theme() {
+      return theme;
+    },
     get mode() {
       return mode;
     },
@@ -960,6 +983,20 @@ export function createGraph(options: CreateGraphOptions): GraphHandle {
       schedule();
     },
     focusNext,
+    centerOn(world: { x: number; y: number }) {
+      camera = {
+        x: viewport.width / 2 - world.x * camera.scale,
+        y: viewport.height / 2 - world.y * camera.scale,
+        scale: camera.scale,
+      };
+      schedule();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     destroy() {
       stopInertia();
       pointers.clear();

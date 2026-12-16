@@ -79,7 +79,21 @@ graph.fit();
 | Hover | `onHover(id, point)` fires when the pointer enters a node, again on every move while it stays on that node (same id = "still hovering, just moved" — the host's tooltip follows the pointer), and `(null, null)` when it leaves the node, leaves the canvas, presses the pointer, or the node vanishes from `setGraph`. `point` is CSS pixels relative to the canvas's top-left. The tooltip itself is host DOM; the handle also exposes `hoverId` |
 | Keyboard | `↑`/`↓` walk the reading order (row by row, left to right feeding `nextId`), `Enter` focuses, `Esc` clears, `0` refits |
 | Avatars & overlay | `avatar(node)` returns a host-decoded image; the engine centre-crops it into a disc of `avatarRadius(node screen radius)` (10–18px), adds the background isolation ring and hairline, and moves hover / match rings and the pin mark onto the disc. `null` falls back to the dot; cards never take avatars. `drawOverlay(ctx, frame)` runs once per frame after nodes and before labels with the engine's own per-node `screen / avatarRadius / alpha` table, so hosts can draw bubble rings or badges that line up exactly. Image loading, caching and animation timing (call `handle.render()` from your own rAF) stay on the host |
+| Minimap | optional module: `createMinimap({ container, graph })` draws a bird's-eye thumbnail plus the viewport rectangle on its own canvas, reading the same `scene` and `camera` (throttled to `graph.subscribe`). Click or drag recentres the main graph through `graph.centerOn({ x, y })` without changing zoom. The frame, title and position stay in host DOM; `renderMinimap(ctx, view)` and `minimapMetrics` are exported for hosts with their own 2D context |
 | Modes | `force` = relationship structure, `constellation` = type distribution, `array` = countable shelves (grouped by type, degree-ordered) — all three share the same ±0.86 frame and the same `fit()` |
+
+```ts
+import { createMinimap } from "@alexinea/garden-graph";
+
+const minimap = createMinimap({
+  container: document.querySelector("#minimap")!,   // any box; a 100% × 100% canvas is appended to it
+  graph,                                             // the createGraph() handle
+  onUpdate: ({ nodes, zoom }) => (label.textContent = `${nodes} 节点 · ${Math.round(zoom * 100)}%`),
+});
+minimap.destroy();
+```
+
+`createMinimap` is an optional module: `core` and the main graph never import it. `sample/live.html` mounts one in the bottom-left corner («鸟瞰»).
 
 ## Design constraints
 

@@ -66,6 +66,8 @@ graph.fit();
 | `matches` | `ReadonlySet<NodeId>` | Current search result, ranked. |
 | `focusId` | `NodeId \| null` | Node whose 1-hop hull is drawn. |
 | `hoverId` | `NodeId \| null` | Node currently hovered (by the pointer or `setHover`). |
+| `viewport` | `{ width, height }` | Current viewport in CSS pixels (read-only). |
+| `theme` | `GraphTheme` | Theme in effect (read-only); change it through `setTheme`. |
 | `pinned` | `ReadonlySet<NodeId>` | Nodes currently pinned: they keep their world position across relayouts. |
 | `pin(id, at?)` | `boolean` | Pins the node at `at` (world coordinates), or where it currently sits. `false` if the id is unknown. Fires `onPinsChange`. |
 | `unpin(id)` | `boolean` | Releases the pin; the node falls back to the layout's own coordinate. Returns whether it was pinned. Fires `onPinsChange`. |
@@ -80,6 +82,8 @@ graph.fit();
 | `setCards(on)` | `void` | Point graph ⇄ cards at runtime. Re-normalizes from the original data (so shapes never stack), re-lays out, keeps focus and selection, refits with the readable floor. |
 | `setShapes(shapes)` | `void` | Same path with your own shape rules; `setCards(true)` is `setShapes({ card: true })`. |
 | `setTheme(theme)` | `void` | Repaint with another theme; `undefined` restores the default. Cheaper than remounting, which would drop the camera. |
+| `centerOn(world)` | `void` | Moves the camera so `{ x, y }` (world coordinates) sits at the viewport centre, keeping `scale`. Used by `createMinimap` for click / drag navigation. |
+| `subscribe(listener)` | `() => void` | Calls `listener()` after every completed frame; returns an unsubscribe function. Listeners are iterated over a copy, so unsubscribing inside a callback is safe. |
 | `focusNext(delta)` | `NodeId \| null` | Walks the match list, or reading order when there is no search. |
 | `destroy()` | `void` | Detaches listeners, drops the canvas, releases resize observers. Call it in `onunload`. |
 
@@ -145,6 +149,56 @@ Exported for hosts that drive their own canvas or need the same ranking rules.
 | `zoomFactor(camera)` | `camera.scale` clamped to the visible band; radii and label sizes scale by it. |
 
 `OverlayFrame` / `OverlayNode` are exported types: `OverlayNode` is `{ id, node, screen, radius, avatarRadius, alpha, culled, hit, match }`, where `alpha` already folds in neighbourhood dimming and `intro`.
+
+### Minimap (optional module)
+
+A bird's-eye thumbnail with a viewport rectangle, drawn on its own canvas from the same `scene` and `camera` as the main graph (D18). The engine draws what is inside the canvas; the frame, title, position and size belong to the host.
+
+```ts
+import { createGraph, createMinimap } from "@alexinea/garden-graph";
+
+const graph = createGraph({ container, graph: data });
+const minimap = createMinimap({
+  container: document.querySelector("#minimap")!,   // a <canvas> or any element to append one to
+  graph,                                             // scene · camera · canvas (+ optional viewport · theme · subscribe · centerOn)
+  onUpdate: ({ nodes, zoom }) => (label.textContent = `${nodes} 节点 · ${Math.round(zoom * 100)}%`),
+});
+
+// later
+minimap.destroy();
+```
+
+| `createMinimap` option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `container` | `HTMLElement \| HTMLCanvasElement` | — | Required. An element whose `tagName` is `CANVAS` is used directly; anything else gets a fresh `100% × 100%` canvas appended, removed again on `destroy()`. |
+| `graph` | `MinimapSource` | — | Required. Only `scene`, `camera`, `canvas` are required; `viewport`, `theme`, `subscribe`, `centerOn` are used when present. |
+| `theme` | `GraphTheme` | `graph.theme` / `defaultTheme` | Edge colour switches with the background's brightness (`isDarkTheme`). |
+| `padding` | `number` | `7` | World-bounds inset in minimap px; equal on all four sides. |
+| `throttle` | `number` | `120` | Minimum ms between repaints driven by `graph.subscribe` (0 = every main frame); the last skipped frame is redrawn by a trailing timer. |
+| `navigate` | `boolean` | `true` | Click / drag recentres the main graph through `graph.centerOn`. Ignored when the source has no `centerOn`. |
+| `visible` | `(node: SceneNode) => boolean` | — | Filters nodes out of the bounds, dots and edges (e.g. type filters). |
+| `onUpdate` | `({ nodes, zoom }) => void` | — | After each repaint: visible node count and `zoomFactor(camera)` (1 = design base). |
+
+`createMinimap` returns a `MinimapHandle`:
+
+| Member | Type | Notes |
+| --- | --- | --- |
+| `canvas` | `HTMLCanvasElement` | The canvas being drawn into (owned or supplied). |
+| `metrics` | `MinimapMetrics \| null` | Last mapping, or `null` when the map is empty or the canvas is too small. `metrics.nodes` is the visible node count. |
+| `render(force?)` | `void` | Repaint now. `force: true` bypasses the throttle, e.g. after resizing the container. |
+| `setTheme(theme?)` | `void` | Swap palette and repaint; `undefined` restores the default light theme. |
+| `destroy()` | `void` | Unsubscribes, clears timers, removes the pointer listeners, removes a canvas it created. |
+
+Pure helpers, for hosts that drive their own 2D context (a worker, an offscreen canvas, a test):
+
+| Export | Signature | Notes |
+| --- | --- | --- |
+| `minimapMetrics` | `(scene, width, height, padding?, visible?) => MinimapMetrics \| null` | Uniform-scale bounds of the visible nodes, centred with `padding` on every side. `null` for an empty scene or when `width` / `height` is not more than `2 × padding`. |
+| `minimapPoint` / `minimapWorld` | `(metrics, x, y) => { x, y }` | World ⇄ minimap CSS pixels, exact inverses. |
+| `renderMinimap` | `(ctx: Minimap2D, view: MinimapView) => MinimapMetrics \| null` | Clears the rect, then draws edges → dots → viewport rectangle. `Minimap2D` is the small 2D surface it needs (`clearRect`, paths, `arc`, `fill`, `stroke`, `strokeRect`); a `CanvasRenderingContext2D` satisfies it. |
+| `MINIMAP_DEFAULTS` | — | `padding 7`, `throttle 120`, edge colours `rgba(140,140,140,.18)` / `rgba(150,150,150,.16)`, `edgeWidth .6`, `nodeRadius 1.35`, `leafRadius .9`, `nodeAlpha .9`, `leafAlpha .55`, `viewportMin 4`, `viewportWidth 1`, `viewportAlpha .85`. |
+
+`MinimapView` is `{ scene, camera, viewport, width, height, theme?, padding?, visible? }`: `width` / `height` are the minimap's own CSS size, `viewport` is the main graph's viewport, whose four corners are mapped back to world space for the accent rectangle (minimum 4×4 px, stroke `theme.accent`). Dots with edges use `nodeRadius` / `nodeAlpha`; isolated nodes use `leafRadius` / `leafAlpha`; colour is `theme.types[type] ?? theme.fallback`. Edges are drawn only when both ends are visible. `createMinimap` takes the viewport from `graph.viewport` when it is non-zero, otherwise from the source canvas's CSS size; it sizes its backing store by `min(devicePixelRatio, 2)` and reads `clientWidth` / `clientHeight`; a zero-sized container leaves `metrics` at `null` until it grows.
 
 ### Theme
 

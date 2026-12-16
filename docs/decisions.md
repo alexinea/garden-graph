@@ -307,3 +307,31 @@ garden-graph-dotnet/
 验收：`tests/renderer.test.ts` 新增 9 例（半径 10–18 钳制、头像盘替代圆点且先 `clip` 后 `drawImage`、120×80 图中心裁成 80×80 正方形、`null` 回落圆点、悬停环与钉住点围着头像圆、卡片不吃头像钩子、overlay 拿到的 `screen / alpha / avatarRadius` 与引擎一致、overlay 夹在节点与标签之间且前后 `save` / `restore`、`isDarkTheme` 按背景亮度判）；`sample/live.html` 加「头像」开关（8 个 core 节点现做 64×64 头像，点开播 0.9s 气泡）；`tools/interaction-smoke.mjs` 增 5 项（开关按下、`avatar` 钩子逐节点被询问、`drawOverlay` 画出气泡环、0.9s 后宿主停止重绘）并留截图 `artifacts/live-avatars.png`。
 
 未做：`filter: grayscale(1)`（讣告人物遗像去色）——`Canvas2D` 最小子集没有 `filter`，需要时宿主可在解码阶段或 overlay 里自行处理；React / Vue 绑定的 `avatar` / `drawOverlay` props 透传；副本 / 正式版插件接入。
+
+## D18 小地图是可选模块，不是引擎内置面板：读同一份 scene 与 camera，导航只调 `centerOn`
+
+**决定**：新增独立模块 `packages/canvas/src/minimap.ts`（回移清单 #2）：`createMinimap({ container, graph, ... })` 在宿主给的容器里建一块独立 canvas（或直接用宿主已有 canvas），读主图句柄的 `scene` 与 `camera` 画全图缩略与视口矩形；纯绘图部分 `renderMinimap(ctx, view)` 与 `minimapMetrics / minimapPoint / minimapWorld` 单独导出，任何 2D 上下文都能驱动。为此 `GraphHandle` 增加 `viewport`、`theme` 两个只读 getter、`subscribe(listener)`（主画布每画完一帧回调，返回退订函数）与 `centerOn(world)`（把世界坐标点移到视口中心，倍率不变）。
+
+插件的小地图（`buildMinimap / updateMinimap / navigateFromMinimap`）是 5250 行主循环里的三段方法，依赖主循环的 `positions()` 与内部 pane 公式。回移时要么把整个主循环搬进引擎，要么把「读什么、怎么画、点了做什么」拆成接口。
+
+候选：
+
+| 方案 | 做法 | 代价 |
+| --- | --- | --- |
+| A | 引擎内置小地图面板（自带 DOM 壳、标题栏、固定左下角） | 违反「引擎不画 chrome」；五端各有各的布局，宿主想换位置就得改引擎 |
+| B | 宿主自己按 `scene` / `camera` 画小地图，引擎只给数据 | 包围盒留白、节点半径、视口反算五端各写一遍，必有像素漂移（与 #1 卡片同因） |
+| **C（采用）** | 可选模块 `createMinimap`：canvas 画什么归引擎，壳、位置、标题归宿主；主图加 `subscribe` + `centerOn` 两个通用口子 | 引擎多一个导出模块与两个句柄方法；宿主多写几行 `<div>` 与标题 |
+
+落地契约：
+
+- `minimapMetrics(scene, width, height, padding=7, visible?)`：只统计可见节点；包围盒等比塞进 `width × height`（四周留 7px 白边）并居中；空图或画布一边不到 `2×padding` 返回 null；
+- `renderMinimap(ctx, view)`：先 `clearRect` 再画；边线用 `rgba(140,140,140,.18)`（深底 `rgba(150,150,150,.16)`、宽 0.6），一条路径一次 stroke；节点有边半径 1.35 / 不透明度 0.9，孤立点 0.9 / 0.55，颜色取 `theme.types[type] ?? fallback`；两端任一被 `visible` 过滤的边不画；视口矩形由主图视口四角 `(0..width, 0..height)` 按 camera 反算世界坐标再映射，`theme.accent` 描边、宽 1、不透明度 0.85，最小 4×4 px；返回本次 `MinimapMetrics`（含可见节点数）；
+- `createMinimap({ container, graph, theme?, padding?, throttle?, navigate?, visible?, onUpdate? })`：容器不是 `<canvas>`（按 `tagName` 判，不靠 `instanceof`）就新建一块 `100% × 100%` 的 canvas 挂进去，destroy 时只有自建的才删；按 `min(window.devicePixelRatio, 2)` 配像素尺寸并 `setTransform`；尺寸取 `canvas.clientWidth/clientHeight`（< 2 就置 metrics=null 等下次）；默认订阅 `graph.subscribe`，节流 120ms，被节流掉的那帧用尾部定时器补画（主图不会一直重绘）；`render(true)` 跳过节流；
+- 点击 / 拖动导航：`pointerdown` 即 `preventDefault + stopPropagation`，坐标减 canvas 矩形后夹在 `[0, metrics.width/height]`，经 `minimapWorld` 反算世界坐标交给 `graph.centerOn`；`pointermove` 仅在拖拽中导航，`pointerup / pointercancel / pointerleave` 停止；`navigate: false` 或主图没有 `centerOn` 时整段失效；
+- `onUpdate({ nodes, zoom })`：`nodes` 是本次可见节点数，`zoom` 是 `zoomFactor(camera)`（1 = 设计基准）；「41 节点 · 143%」这类文案由宿主拼；
+- `GraphHandle.subscribe`：每次 `draw()` 之后通知，遍历监听器拷贝，回调里退订安全；`GraphHandle.centerOn({ x, y })`：`camera.x = viewport.width/2 - x*scale`、`camera.y = viewport.height/2 - y*scale`，不碰 scale，`schedule()` 重绘；`GraphHandle.viewport` / `theme` 暴露当前视口与主题；
+- `MinimapSource` 只要求 `scene / camera / canvas`，`viewport / theme / subscribe / centerOn` 皆可选：宿主拿自己的渲染循环也能驱动 `renderMinimap`，没有 `centerOn` 就自动失去导航。
+
+验收：`tests/minimap.test.ts` 24 例（映射与往返、空图与小尺寸返回 null、可见过滤缩包围盒；绘制顺序、连/孤点半径与透明度、类型配色、边过滤、视口矩形坐标与最小 4px、深浅主题边色、空图仍清屏；假 canvas 断言自建/已有 canvas、DPR 尺寸、订阅节流与尾部补帧、点按/拖拽/越界夹取/离开停止、禁用导航与无 centerOn、销毁退订与摘监听、零尺寸后补画、setTheme；与真 `createGraph` 接线断言 viewport/theme/subscribe/centerOn 以及小地图整链路）；`sample/live.html` 左下角加「鸟瞰」面板（读数 + 120px canvas）；`tools/interaction-smoke.mjs` 增 6 项并留截图 `artifacts/live-minimap.png`。
+
+未做：React / Vue 绑定的 `minimap` 封装、双向同步的「拖动小地图上的视口矩形」以外的交互（如滚轮缩放小地图）、离线导出图片。复制 / 正式版插件把现有 `buildMinimap` 换成这个模块留给插件迁移时一起做。

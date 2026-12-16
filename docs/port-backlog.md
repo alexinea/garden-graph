@@ -14,7 +14,7 @@ garden-graph 的能力，而是把插件里已经验证过的能力**回移**到
 | # | 能力 | 现在的实现位置 | 回移形态 | 优先级 |
 | --- | --- | --- | --- | --- |
 | 1 | 卡片图谱：每类节点一套卡片尺寸（`person 196×68` / `event 212×80` / `keyword 184×58` / `organization 200×68`）、端口圆环画在卡片边框线上、DOM 卡片层与 canvas 双视图切换 | 插件 `main.ts`：`CARD_SIZE`、`cardHalf()`、`rectPort()`、`rebuildCards()`、`createCardEl()`、`syncCards()` | 引擎侧新增"第二层"：矩形节点 + 端口几何 + 矩形命中；DOM 卡片层由宿主渲染，引擎只给屏幕坐标 | **P0 · 已回移**（见下） |
-| 2 | 小地图（视口矩形 + 全图缩略） | `buildMinimap()` / `updateMinimap()` | 引擎可选模块：独立 canvas，读同一份 scene 与 camera | P1 |
+| 2 | 小地图（视口矩形 + 全图缩略） | `buildMinimap()` / `updateMinimap()` | 引擎可选模块：独立 canvas，读同一份 scene 与 camera | **P1 · 已回移**（见下） |
 | 3 | 头像气泡（人物/组织头像，按类型扩散动画） | `resolveGraphAvatar()`、`avatarFor()`、`bubbleStart` | 引擎开 overlay 钩子：`drawOverlay(ctx, frame)`，头像由宿主解码与缓存 | **P1 · 已回移**（见下） |
 | 4 | 悬停卡片（DOM 浮层，含简介、头衔、关系数） | `src/ui/hover-tip.ts` | 不进引擎；引擎只需 `onHover(id, screenPoint)` 回调 | **P1 · 已回移**（见下） |
 | 5 | 拖拽节点带出邻域、双击钉住 | `setupPointer()` | 引擎内：指针拖动改变固定位，双击解除 | **P1 · 已回移**（见下） |
@@ -99,4 +99,19 @@ garden-graph 的能力，而是把插件里已经验证过的能力**回移**到
 
 还没回移的：#3 的尾项是 React / Vue 绑定的 `avatar` / `drawOverlay` 透传，以及副本 / 正式版插件把现有 `avatarFor` 与气泡循环接到这两个钩子上。
 
-剩下 P1：#2 小地图。
+## #2 回移现状（2026-12-16）
+
+引擎侧已落地（D18）：新增可选模块 `packages/canvas/src/minimap.ts`，`GraphHandle` 补 `viewport` / `theme` / `centerOn()` / `subscribe()` 四个通用口子；`tests/minimap.test.ts` 24 例，`sample/live.html` 左下角挂「鸟瞰」面板，`tools/interaction-smoke.mjs` 在真浏览器里增 6 项并留截图 `artifacts/live-minimap.png`：
+
+| 插件能力 | 引擎里的落点 | 差异 |
+| --- | --- | --- |
+| `buildMinimap()` 建独立 canvas、按 DPR 铺开 | `createMinimap({ container, graph })`：容器是 `<canvas>` 就直接用（按 `tagName` 判，不靠 `instanceof`），否则新建一块 `100% × 100%` 的 canvas 挂进去，`destroy()` 只删自建的；按 `min(devicePixelRatio, 2)` 配像素尺寸并 `setTransform` | 壳（位置、标题、尺寸、读数）归宿主；引擎只管 canvas 里画什么。尺寸取 `clientWidth/clientHeight`，小于 2 置 `metrics = null` 等下次重画 |
+| `updateMinimap()`：包围盒等比缩进小地图、节点按类型着色、有边/孤点分档、视口矩形用 `theme.accent` | `minimapMetrics()` + `renderMinimap(ctx, view)`（纯函数，导出给自带 2D 上下文的宿主）：留白 7px；边一条 path 一次 stroke，两端都可见才画；节点半径 1.35 / 孤立 0.9，不透明度 0.9 / 0.55，颜色取 `theme.types[type] ?? fallback`；视口四角按主图 camera 反算世界坐标再映射，最小 4×4 px，宽 1、不透明度 0.85 | 数值取自插件 `updateMinimap`，口径一致；深浅底色只切边线颜色（`rgba(140,140,140,.18)` / `rgba(150,150,150,.16)`），节点配色一律跟主题 |
+| 主图每次重绘后重画小地图（`queueMinimap` 的 rAF 合并） | `graph.subscribe(listener)`：每次 `draw()` 末尾回调；`createMinimap` 内部按 120ms 节流，被跳过的最后一帧用尾部定时器补画，`render(true)` 可跳过节流 | 插件按帧合并，引擎按时间节流、保证末帧落地；宿主自己的渲染循环只需实现结构兼容的 `MinimapSource`（`scene / camera / canvas` 即可，其余可选） |
+| `navigateFromMinimap()`：点击 / 拖拽换算成主图平移 | pointerdown 即 `preventDefault + stopPropagation` 并 `setPointerCapture`；坐标减 canvas 矩形后夹在 `[0, width/height]`，经 `minimapWorld()` 反算世界坐标交给 `graph.centerOn()`；`pointermove` 仅在拖拽中导航，`pointerup / pointercancel / pointerleave` 停止 | `centerOn` 只把该点移到视口中心，不碰 `scale`（插件同样不改倍率）；`navigate: false` 或主图没有 `centerOn` 时整段失效 |
+| （插件内部读数）节点数与倍率文案 | `onUpdate({ nodes, zoom })`：可见节点数与 `zoomFactor(camera)`（1 = 设计基准），文案由宿主自己拼 | 引擎不算百分比，只报倍率 |
+| 节点的 `visible` 过滤 | 选项 `visible(node)`：过滤掉的节点不进包围盒，也不画点与边 | 给 P2 类型 / 国家过滤预留的同一口径 |
+
+还没回移的：React / Vue 绑定的 `minimap` 封装（宿主拿到 `onReady` 句柄后自己调 `createMinimap` 即可）；小地图上的滚轮缩放、离线导出图片未做；副本 / 正式版插件把 `buildMinimap / queueMinimap / updateMinimap / navigateFromMinimap` 换成这个模块留给插件迁移时一起做。
+
+P1 清单（#2–#5）已全部回移完毕；P2 待做。

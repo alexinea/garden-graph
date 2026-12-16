@@ -31,6 +31,14 @@
     max-width: 240px; padding: 6px 10px; border-radius: 8px; background: rgba(35,33,30,.92);
     color: #fbfaf7; font-size: 12px; line-height: 1.5; box-shadow: 0 8px 24px -8px rgba(0,0,0,.35); }
   #tip.is-visible { display: block; }
+  /* 小地图（回移 #2）：壳与样式归宿主，引擎只管那块 canvas 里的缩略图与视口矩形 */
+  .minimap { position: absolute; left: 16px; bottom: 16px; width: 200px; padding: 8px 10px 6px;
+    background: rgba(255,255,255,.92); border: 1px solid rgba(35,33,30,.12); border-radius: 10px;
+    box-shadow: 0 8px 24px -12px rgba(0,0,0,.28); z-index: 5; backdrop-filter: blur(6px); }
+  .minimap-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 4px;
+    color: #6b665e; font-size: 11px; letter-spacing: .04em; }
+  .minimap-note { color: #8b857c; font-variant-numeric: tabular-nums; font-size: 11px; }
+  #minimap-body { height: 120px; cursor: pointer; touch-action: none; }
 </style>
 </head>
 <body>
@@ -48,7 +56,12 @@
   <span id="meta"></span>
 </header>
 <div id="hud">滚轮缩放 · 拖拽平移（松手有惯性）· 拖节点可移动并钉住 · 双击节点钉住/解除 · 点击聚焦 · <kbd>↑</kbd><kbd>↓</kbd> 切换 · <kbd>Esc</kbd> 取消 · 双击空白复位 · 「头像」开关演示 avatar / drawOverlay 钩子</div>
-<div id="stage"></div>
+<div id="stage">
+  <div class="minimap" aria-label="小地图">
+    <div class="minimap-head"><span>鸟瞰</span><span id="minimap-note" class="minimap-note"></span></div>
+    <div id="minimap-body"></div>
+  </div>
+</div>
 <div id="tip" role="tooltip" aria-hidden="true"></div>
 
 <script type="importmap">
@@ -60,7 +73,7 @@
 </script>
 
 <script type="module">
-  import { createGraph } from "../packages/canvas/dist/index.js";
+  import { createGraph, createMinimap } from "../packages/canvas/dist/index.js";
 
   const stage = document.getElementById("stage");
   const meta = document.getElementById("meta");
@@ -84,6 +97,9 @@
   let cardsOn = new URLSearchParams(location.search).has("cards");
   let startMode = new URLSearchParams(location.search).get("mode") ?? "force";
   let handle = null;
+  let minimap = null;
+  const minimapNote = document.getElementById("minimap-note");
+  const minimapBody = document.getElementById("minimap-body");
 
   /**
    * 头像演示（回移 #3）：引擎只开两个口子——
@@ -178,7 +194,9 @@
    * 用户原本盯着的那块还在原处。装箱的宽高比按画布算，和挂载时同一口径。
    */
   function mount() {
+    if (minimap) minimap.destroy();
     if (handle) handle.destroy();
+    minimap = null;
     placeTip(null, null);
     handle = createGraph({
       container: stage,
@@ -204,6 +222,15 @@
       },
       drawOverlay: (ctx, frame) => drawBubbleRing(ctx, frame),
     });
+    // 小地图：独立 canvas，读同一份 scene 与 camera；点击/拖动把点中的世界坐标移到主图中心。
+    minimap = createMinimap({
+      container: minimapBody,
+      graph: handle,
+      onUpdate: ({ nodes, zoom }) => {
+        minimapNote.textContent = `${nodes} 节点 · ${Math.round(zoom * 100)}%`;
+      },
+    });
+    window.__minimap = minimap;
     // 让画布先拿到焦点：方向键、Esc 不用先点一下才生效。
     handle.canvas.focus({ preventScroll: true });
     if (search.value) handle.setSearch(search.value);

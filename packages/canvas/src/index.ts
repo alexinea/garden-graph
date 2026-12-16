@@ -29,6 +29,23 @@ export type { Scene, SceneEdge, SceneNode } from "./scene.js";
 export { AVATAR_RADIUS, avatarRadius, isDarkTheme, renderFrame, zoomFactor } from "./renderer.js";
 export type { Canvas2D, OverlayFrame, OverlayNode, RenderOptions } from "./renderer.js";
 
+export {
+  MINIMAP_DEFAULTS,
+  createMinimap,
+  minimapMetrics,
+  minimapPoint,
+  minimapWorld,
+  renderMinimap,
+} from "./minimap.js";
+export type {
+  Minimap2D,
+  MinimapHandle,
+  MinimapMetrics,
+  MinimapOptions,
+  MinimapSource,
+  MinimapView,
+} from "./minimap.js";
+
 export { GRID_STEP, LABEL_FONT, darkTheme, defaultTheme, lightTheme, themeFor } from "./theme.js";
 export type { GraphTheme } from "./theme.js";
 

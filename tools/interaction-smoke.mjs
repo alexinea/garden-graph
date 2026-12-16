@@ -262,6 +262,42 @@ try {
   await sleep(250);
   const settledB = await cdp.eval("window.__avatarDemo.bubbleRings");
   check(settledA === settledB, "0.9 秒后气泡环停止扩散（宿主停止重绘）");
+
+  // 小地图（回移 #2）：左下角独立 canvas 画全图缩略与视口矩形，点击导航主图相机。
+  console.log("\n小地图（真浏览器）");
+  await sleep(300);
+  const minimapInfo = await cdp.eval(`(() => {
+    const canvas = document.querySelector('#minimap-body canvas');
+    const rect = canvas.getBoundingClientRect();
+    return {
+      note: document.getElementById('minimap-note').textContent,
+      width: canvas.width,
+      height: canvas.height,
+      rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+      nodes: globalThis.__minimap?.metrics?.nodes ?? -1,
+    };
+  })()`);
+  check(minimapInfo.width > 0 && minimapInfo.height > 0, `小地图 canvas 已按 DPR 铺开（${minimapInfo.width}×${minimapInfo.height}）`);
+  check(minimapInfo.nodes === 41, `小地图读到全部节点（${minimapInfo.nodes}）`);
+  check(/\d+ 节点 · \d+%/.test(minimapInfo.note), `鸟瞰读数有节点数与倍率（${minimapInfo.note}）`);
+  check(minimapInfo.rect.left < 200 && minimapInfo.rect.width > 100, "小地图挂在左下角");
+
+  const cameraBeforeMini = await cdp.eval("({ ...globalThis.__garden.camera })");
+  const targetX = minimapInfo.rect.left + minimapInfo.rect.width * 0.25;
+  const targetY = minimapInfo.rect.top + minimapInfo.rect.height * 0.25;
+  await mouse(cdp, "mousePressed", targetX, targetY);
+  await mouse(cdp, "mouseReleased", targetX, targetY);
+  await sleep(250);
+  const cameraAfterMini = await cdp.eval("({ ...globalThis.__garden.camera })");
+  check(
+    Math.abs(cameraAfterMini.x - cameraBeforeMini.x) > 1 || Math.abs(cameraAfterMini.y - cameraBeforeMini.y) > 1,
+    `点击小地图把主图相机移走（Δ ${(cameraAfterMini.x - cameraBeforeMini.x).toFixed(1)}, ${(cameraAfterMini.y - cameraBeforeMini.y).toFixed(1)}）`,
+  );
+  check(Math.abs(cameraAfterMini.scale - cameraBeforeMini.scale) < 1e-9, "小地图导航不改倍率");
+
+  const shot2 = await cdp.send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(resolve("artifacts/live-minimap.png"), Buffer.from(shot2.data, "base64"));
+  console.log("  saved artifacts/live-minimap.png");
 } finally {
   cdp?.close();
   child.kill();
